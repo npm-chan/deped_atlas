@@ -30,9 +30,21 @@ export default {
         await loadWorkspace(env)
       }
 
+      // Every change is committed once, through the same revision-checked save.
+      // A second writer is refused instead of silently overwriting the first.
       const persistAfterChange = async () => {
-        if (env && env.DB) await saveWorkspace(env)
+        if (!env || !env.DB) return false
+        const actor = (request.headers.get('x-atlas-actor') || 'Workspace').slice(0, 80)
+        const result = await saveWorkspace(env, actor, actionLabel(method, path))
+        return Boolean(result && result.conflict)
       }
+      const persistConflictResponse = () => new Response(JSON.stringify({
+        error: 'Someone else saved a change first, so nothing was overwritten. The workspace reloaded — please try again.',
+        code: 'conflict'
+      }), {
+        status: 409,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders }
+      })
 
       // ========== WORKSPACE DATA STORE ==========
       // Every route reads the one imported database. Nothing is preloaded, so
@@ -133,7 +145,7 @@ export default {
           if (validationResult.valid) {
             // Save to D1
             await integration.saveSubject(newS)
-            await persistAfterChange()
+            if (await persistAfterChange()) return persistConflictResponse()
             return new Response(JSON.stringify({
               success: true,
               message: 'Subject saved successfully',
@@ -163,7 +175,7 @@ export default {
         const subjectId = path.replace('/api/subjects/', '')
         try {
           await integration.deleteSubject(subjectId)
-          await persistAfterChange()
+          if (await persistAfterChange()) return persistConflictResponse()
           return new Response(JSON.stringify({
             success: true,
             message: 'Subject deleted successfully'
@@ -716,7 +728,7 @@ export default {
           
           if (validationResult.valid) {
             await integration.saveSubject(subject)
-            await persistAfterChange()
+            if (await persistAfterChange()) return persistConflictResponse()
             return new Response(JSON.stringify({
               success: true,
               message: `${action || 'saved'} successful`,
@@ -803,7 +815,7 @@ export default {
           }
 
           await integration.saveSubject({ ...subject, weeklyMeetings: meetingCount, updatedAt: new Date().toISOString() })
-          await persistAfterChange()
+          if (await persistAfterChange()) return persistConflictResponse()
           return new Response(JSON.stringify({
             success: true,
             message: `Meetings per week set to ${meetingCount} for ${subject.code}`,
@@ -837,7 +849,7 @@ export default {
         }
         const teacher = { ...body.teacher, id: body.teacher.id || 't-' + Date.now() }
         await integration.saveTeacher(teacher)
-        await persistAfterChange()
+        if (await persistAfterChange()) return persistConflictResponse()
         return new Response(JSON.stringify({ success: true, teacher }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
@@ -846,7 +858,7 @@ export default {
       // DELETE /api/teachers/:id
       if (path.match(/^\/api\/teachers\/[^/]+$/) && method === 'DELETE') {
         await integration.deleteTeacher(path.replace('/api/teachers/', ''))
-        await persistAfterChange()
+        if (await persistAfterChange()) return persistConflictResponse()
         return new Response(JSON.stringify({ success: true }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
@@ -870,7 +882,7 @@ export default {
         }
         const section = { ...body.section, id: body.section.id || 'sec-' + Date.now() }
         await integration.saveSection(section)
-        await persistAfterChange()
+        if (await persistAfterChange()) return persistConflictResponse()
         return new Response(JSON.stringify({ success: true, section }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
@@ -879,7 +891,7 @@ export default {
       // DELETE /api/sections/:id
       if (path.match(/^\/api\/sections\/[^/]+$/) && method === 'DELETE') {
         await integration.deleteSection(path.replace('/api/sections/', ''))
-        await persistAfterChange()
+        if (await persistAfterChange()) return persistConflictResponse()
         return new Response(JSON.stringify({ success: true }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
@@ -960,7 +972,7 @@ export default {
             })
           }
           const gradeStartTimes = await integration.setGradeStartTime(grade, startTime)
-          await persistAfterChange()
+          if (await persistAfterChange()) return persistConflictResponse()
           const bell = buildConfiguredBell(settingsStore.get(), grade)
           return new Response(JSON.stringify({
             success: true,
@@ -1007,7 +1019,7 @@ export default {
             }
           }
           const assignment = await integration.saveAssignment(sectionId, subjectId, teacherId)
-          await persistAfterChange()
+          if (await persistAfterChange()) return persistConflictResponse()
           return new Response(JSON.stringify({ success: true, assignment }), {
             headers: { 'Content-Type': 'application/json', ...corsHeaders }
           })
@@ -1024,7 +1036,7 @@ export default {
           const payload = body && (body.snapshot || body.database || body.data || body)
           const fileName = storeText(body && (body.fileName || body.file_name)) || null
           const imported = dataStore.importSnapshot(payload, fileName)
-          await persistAfterChange()
+          if (await persistAfterChange()) return persistConflictResponse()
           return new Response(JSON.stringify({
             success: true,
             message: 'Database imported',
@@ -1062,7 +1074,7 @@ export default {
         try {
           const body = await request.json()
           const settings = settingsStore.save(body && body.settings ? body.settings : body)
-          await persistAfterChange()
+          if (await persistAfterChange()) return persistConflictResponse()
           return new Response(JSON.stringify({
             success: true,
             settings,
@@ -1088,7 +1100,7 @@ export default {
         dataStore.hgpSchedules = []
         dataStore.meta = { importedAt: null, fileName: null, schoolYear: null, term: null, source: null }
         const settings = settingsStore.reset()
-        await persistAfterChange()
+        if (await persistAfterChange()) return persistConflictResponse()
         return new Response(JSON.stringify({ success: true, settings, database: dataStore.getMeta() }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
@@ -1112,6 +1124,81 @@ export default {
         }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
+      }
+
+      // GET /api/admin/history - Recently saved versions of the workspace
+      if (path === '/api/admin/history' && method === 'GET') {
+        if (!env || !env.DB) {
+          return new Response(JSON.stringify({ success: true, shared: false, entries: [] }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+        try {
+          await ensureWorkspaceTable(env)
+          const rows = await env.DB.prepare(
+            'SELECT id, created_at, actor, action, summary FROM workspace_history ORDER BY id DESC LIMIT 25'
+          ).all()
+          const entries = (rows && rows.results ? rows.results : []).map(row => ({
+            id: row.id,
+            createdAt: row.created_at,
+            actor: row.actor,
+            action: row.action,
+            summary: row.summary
+          }))
+          return new Response(JSON.stringify({ success: true, shared: true, entries }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ success: true, shared: true, entries: [], error: error.message }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // POST /api/admin/history/:id/restore - Bring back an earlier saved version
+      if (path.match(/^\/api\/admin\/history\/[^/]+\/restore$/) && method === 'POST') {
+        if (!env || !env.DB) {
+          return new Response(JSON.stringify({ error: 'Version history needs the shared workspace' }), {
+            status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+        try {
+          await ensureWorkspaceTable(env)
+          const id = Number(path.split('/')[4])
+          const row = await env.DB.prepare('SELECT snapshot FROM workspace_history WHERE id = ?').bind(id).first()
+          if (!row || !row.snapshot) {
+            return new Response(JSON.stringify({ error: 'That saved version is no longer available' }), {
+              status: 404, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+          applyWorkspaceSnapshot(JSON.parse(row.snapshot))
+          const actor = (request.headers.get('x-atlas-actor') || 'Workspace').slice(0, 80)
+          const result = await saveWorkspace(env, actor, 'Restored an earlier version')
+          if (result && result.conflict) return persistConflictResponse()
+          return new Response(JSON.stringify({ success: true, database: dataStore.getMeta() }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // POST /api/admin/import/preview - Validate an export without saving it
+      if (path === '/api/admin/import/preview' && method === 'POST') {
+        try {
+          const body = await request.json()
+          const payload = body && (body.snapshot || body.database || body.data || body)
+          const preview = buildImportPreview(payload)
+          return new Response(JSON.stringify(preview), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ ok: false, error: error.message, warnings: [] }), {
+            status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
       }
 
       // Static frontend (served from the Sites assets binding)
@@ -1629,14 +1716,52 @@ function buildFridayBell(settings, program) {
  * sections, learning areas, assignments, start times and admin settings.
  * Every deployment reads it before answering and writes it after a change, so
  * the admin and the teachers work on the same records.
+ *
+ * Writes compare-and-swap on `revision`: when two people save at the same
+ * moment the second save is refused instead of silently replacing the first,
+ * and the client reloads the newer workspace and retries. Each successful
+ * save is also copied into workspace_history, which powers the restore list.
  */
 const WORKSPACE_ROW_ID = 1
+const HISTORY_LIMIT = 25
 let workspaceSchemaReady = false
+let workspaceRevision = 0
+
+const ACTION_LABELS = {
+  'POST /api/subjects': 'Subject saved',
+  'DELETE /api/subjects': 'Subject deleted',
+  'POST /api/admin/subjects': 'Subject saved',
+  'POST /api/admin/meetings': 'Weekly meetings updated',
+  'POST /api/teachers': 'Teacher saved',
+  'DELETE /api/teachers': 'Teacher deleted',
+  'POST /api/sections': 'Section saved',
+  'DELETE /api/sections': 'Section deleted',
+  'POST /api/admin/grade-start-times': 'Class start time updated',
+  'POST /api/assignments': 'Teaching assignment saved',
+  'POST /api/admin/import': 'Database imported',
+  'POST /api/admin/settings': 'Admin settings saved',
+  'POST /api/admin/reset': 'Workspace reset'
+}
+
+function actionLabel(method, path) {
+  const exact = ACTION_LABELS[method + ' ' + path]
+  if (exact) return exact
+  const parent = path.replace(/\/[^/]+$/, '')
+  return ACTION_LABELS[method + ' ' + parent] || method + ' ' + path
+}
 
 async function ensureWorkspaceTable(env) {
   if (workspaceSchemaReady) return
   await env.DB.prepare(
-    'CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, snapshot TEXT NOT NULL, updated_at TEXT NOT NULL)'
+    'CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, snapshot TEXT NOT NULL, updated_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1)'
+  ).run()
+  try {
+    await env.DB.prepare('ALTER TABLE workspace ADD COLUMN revision INTEGER NOT NULL DEFAULT 1').run()
+  } catch (error) {
+    // Already migrated.
+  }
+  await env.DB.prepare(
+    'CREATE TABLE IF NOT EXISTS workspace_history (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, actor TEXT, action TEXT, summary TEXT, snapshot TEXT NOT NULL)'
   ).run()
   workspaceSchemaReady = true
 }
@@ -1683,9 +1808,10 @@ function applyWorkspaceSnapshot(snapshot) {
 async function loadWorkspace(env) {
   try {
     await ensureWorkspaceTable(env)
-    const row = await env.DB.prepare('SELECT snapshot FROM workspace WHERE id = ?')
+    const row = await env.DB.prepare('SELECT snapshot, revision FROM workspace WHERE id = ?')
       .bind(WORKSPACE_ROW_ID)
       .first()
+    workspaceRevision = row && row.revision != null ? Number(row.revision) || 0 : 0
     if (!row || !row.snapshot) return
     applyWorkspaceSnapshot(JSON.parse(row.snapshot))
   } catch (error) {
@@ -1693,13 +1819,99 @@ async function loadWorkspace(env) {
   }
 }
 
-async function saveWorkspace(env) {
+async function recordHistory(env, actor, action) {
+  try {
+    await env.DB.prepare(
+      'INSERT INTO workspace_history (created_at, actor, action, summary, snapshot) VALUES (?, ?, ?, ?, ?)'
+    ).bind(
+      new Date().toISOString(),
+      actor || 'Workspace',
+      action || 'Update',
+      JSON.stringify(dataStore.counts()),
+      JSON.stringify(workspaceSnapshot())
+    ).run()
+    await env.DB.prepare(
+      'DELETE FROM workspace_history WHERE id NOT IN (SELECT id FROM workspace_history ORDER BY id DESC LIMIT ?)'
+    ).bind(HISTORY_LIMIT).run()
+  } catch (error) {
+    console.error('Workspace history failed:', error.message)
+  }
+}
+
+async function saveWorkspace(env, actor, action) {
   await ensureWorkspaceTable(env)
   const snapshot = JSON.stringify(workspaceSnapshot())
-  await env.DB.prepare(
-    'INSERT INTO workspace (id, snapshot, updated_at) VALUES (?, ?, ?) ' +
-    'ON CONFLICT(id) DO UPDATE SET snapshot = excluded.snapshot, updated_at = excluded.updated_at'
-  ).bind(WORKSPACE_ROW_ID, snapshot, new Date().toISOString()).run()
+  const now = new Date().toISOString()
+  const nextRevision = workspaceRevision + 1
+  const updated = await env.DB.prepare(
+    'UPDATE workspace SET snapshot = ?, updated_at = ?, revision = ? WHERE id = ? AND revision = ?'
+  ).bind(snapshot, now, nextRevision, WORKSPACE_ROW_ID, workspaceRevision).run()
+  const changed = updated && updated.meta ? Number(updated.meta.changes) || 0 : 0
+
+  if (!changed) {
+    const current = await env.DB.prepare('SELECT revision FROM workspace WHERE id = ?')
+      .bind(WORKSPACE_ROW_ID)
+      .first()
+    if (current) {
+      workspaceRevision = Number(current.revision) || workspaceRevision
+      return { conflict: true, revision: workspaceRevision }
+    }
+    await env.DB.prepare(
+      'INSERT INTO workspace (id, snapshot, updated_at, revision) VALUES (?, ?, ?, ?)'
+    ).bind(WORKSPACE_ROW_ID, snapshot, now, 1).run()
+    workspaceRevision = 1
+  } else {
+    workspaceRevision = nextRevision
+  }
+
+  await recordHistory(env, actor, action)
+  return { conflict: false, revision: workspaceRevision }
+}
+
+/**
+ * Validates an exported database without writing it: counts what would be
+ * imported and reports what would silently be dropped.
+ */
+function buildImportPreview(raw) {
+  const before = workspaceSnapshot()
+  const root = snapshotRoot(raw)
+  let counts = null
+  try {
+    counts = dataStore.importSnapshot(raw, null)
+  } catch (error) {
+    applyWorkspaceSnapshot(before)
+    return { ok: false, error: error.message, warnings: [] }
+  }
+
+  const warnings = []
+  const rawAssignments = snapshotArray(root, ['assignments', 'teachingAssignments', 'teaching_assignments'])
+  const rawSubjects = snapshotArray(root, ['subjects', 'subjectCatalog', 'catalog'])
+  const rawTeachers = snapshotArray(root, ['teachers', 'faculty'])
+  const rawSections = snapshotArray(root, ['sections', 'classSections', 'class_sections'])
+  const rawRooms = snapshotArray(root, ['classrooms', 'rooms'])
+  const startTimes = root.gradeStartTimes || root.grade_start_times || root.startTimes || {}
+
+  const skippedAssignments = rawAssignments.length - counts.assignments
+  if (skippedAssignments > 0) {
+    warnings.push(skippedAssignments + ' teaching assignment(s) will be skipped because their section, subject or teacher id is not in this export')
+  }
+  if (rawSubjects.length > counts.subjects) {
+    warnings.push((rawSubjects.length - counts.subjects) + ' subject row(s) will be skipped as duplicates or without a code/name')
+  }
+  if (!rawTeachers.length) warnings.push('The export has no teachers')
+  if (!counts.sections) warnings.push('The export has no sections, so class programs cannot be generated')
+  if (!counts.assignments && counts.subjects) warnings.push('The export has no teaching assignments, so schedules will show unassigned subjects')
+  if (rawRooms.length && !rawSections.length) warnings.push('Sections will be built from the export classrooms')
+  if (!Object.keys(startTimes).length) warnings.push('The export has no grade start times, so the current bell settings stay in use')
+
+  applyWorkspaceSnapshot(before)
+  return {
+    ok: true,
+    counts,
+    warnings,
+    schoolYear: storeText(root.schoolYear || root.school_year) || null,
+    term: storeText(root.term || root.activeTerm || root.active_term) || null
+  }
 }
 
 const settingsStore = {
