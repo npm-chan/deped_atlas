@@ -7,7 +7,8 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "npx tsx scheduler/demo.ts",
     "dev": "npx tsx scheduler/server.ts",
-    "validate": "npx tsx scheduler/demo.ts"
+    "validate": "npx tsx scheduler/demo.ts",
+    "build:static": "node scripts/sync-static-api.mjs"
   },
   "keywords": [
     "atlas",

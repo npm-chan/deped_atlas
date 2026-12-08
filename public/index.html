@@ -4,6 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ATLAS · Dashboard</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#0c2740">
+  <meta name="application-name" content="ATLAS">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -55,10 +61,11 @@
     }
     .brand { display: flex; align-items: center; gap: 9px; padding: 0 8px 4px; }
     .brand-mark {
-      width: 34px; height: 34px; border-radius: 9px;
-      background: linear-gradient(150deg, #2ad4c4, #0f7c86);
-      display: grid; place-items: center; color: #04201f; font-weight: 800; font-size: 16px;
+      width: 38px; height: 38px; border-radius: 10px; overflow: hidden;
+      background: #fff; flex: 0 0 38px; display: block;
+      box-shadow: 0 1px 3px rgba(0,0,0,.4), 0 0 0 1px rgba(255,255,255,.18);
     }
+    .brand-mark img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 28%; display: block; }
     .brand-name { font-size: 17px; font-weight: 700; color: #fff; letter-spacing: .02em; }
     .brand-tag {
       font-size: 8.5px; letter-spacing: .12em; text-transform: uppercase;
@@ -290,7 +297,7 @@
   <div class="shell">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark">A</div>
+        <div class="brand-mark"><img src="assets/atlas-mark.png" alt="ATLAS logo"></div>
         <div class="brand-name">ATLAS</div>
       </div>
       <div class="brand-tag">Automated Teaching Loads &amp;<br>Class Schedules</div>
@@ -343,6 +350,7 @@
   <div class="toast-host" id="toasts"></div>
   <div class="modal-backdrop" id="modal"><div class="modal" id="modalBody"></div></div>
 
+  <script src="atlas-standalone.js"></script>
   <script>
     "use strict";
 

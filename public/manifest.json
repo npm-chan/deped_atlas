@@ -1,0 +1,16 @@
+{
+  "name": "ATLAS — Automated Teaching Loads & Class Schedules",
+  "short_name": "ATLAS",
+  "description": "DepEd scheduling workspace for teaching loads, sections, bell times and class schedules.",
+  "id": "atlas",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#eef3f8",
+  "theme_color": "#0c2740",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
