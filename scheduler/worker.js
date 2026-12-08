@@ -22,6 +22,17 @@ export default {
     }
 
     try {
+      // Shared workspace persistence: with a D1 binding the workspace is read
+      // before every API call and written back after every change, so the
+      // admin and the teachers read the same records on any device.
+      if (env && env.DB && path.startsWith('/api/')) {
+        await loadWorkspace(env)
+      }
+
+      const persistAfterChange = async () => {
+        if (env && env.DB) await saveWorkspace(env)
+      }
+
       // ========== WORKSPACE DATA STORE ==========
       // Every route reads the one imported database. Nothing is preloaded, so
       // a fresh workspace stays empty until /api/admin/import replaces it.
@@ -121,6 +132,7 @@ export default {
           if (validationResult.valid) {
             // Save to D1
             await integration.saveSubject(newS)
+            await persistAfterChange()
             return new Response(JSON.stringify({
               success: true,
               message: 'Subject saved successfully',
@@ -150,6 +162,7 @@ export default {
         const subjectId = path.replace('/api/subjects/', '')
         try {
           await integration.deleteSubject(subjectId)
+          await persistAfterChange()
           return new Response(JSON.stringify({
             success: true,
             message: 'Subject deleted successfully'
@@ -702,6 +715,7 @@ export default {
           
           if (validationResult.valid) {
             await integration.saveSubject(subject)
+            await persistAfterChange()
             return new Response(JSON.stringify({
               success: true,
               message: `${action || 'saved'} successful`,
@@ -788,6 +802,7 @@ export default {
           }
 
           await integration.saveSubject({ ...subject, weeklyMeetings: meetingCount, updatedAt: new Date().toISOString() })
+          await persistAfterChange()
           return new Response(JSON.stringify({
             success: true,
             message: `Meetings per week set to ${meetingCount} for ${subject.code}`,
@@ -821,6 +836,7 @@ export default {
         }
         const teacher = { ...body.teacher, id: body.teacher.id || 't-' + Date.now() }
         await integration.saveTeacher(teacher)
+        await persistAfterChange()
         return new Response(JSON.stringify({ success: true, teacher }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
@@ -829,6 +845,7 @@ export default {
       // DELETE /api/teachers/:id
       if (path.match(/^\/api\/teachers\/[^/]+$/) && method === 'DELETE') {
         await integration.deleteTeacher(path.replace('/api/teachers/', ''))
+        await persistAfterChange()
         return new Response(JSON.stringify({ success: true }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
@@ -852,6 +869,7 @@ export default {
         }
         const section = { ...body.section, id: body.section.id || 'sec-' + Date.now() }
         await integration.saveSection(section)
+        await persistAfterChange()
         return new Response(JSON.stringify({ success: true, section }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
@@ -860,6 +878,7 @@ export default {
       // DELETE /api/sections/:id
       if (path.match(/^\/api\/sections\/[^/]+$/) && method === 'DELETE') {
         await integration.deleteSection(path.replace('/api/sections/', ''))
+        await persistAfterChange()
         return new Response(JSON.stringify({ success: true }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
@@ -940,6 +959,7 @@ export default {
             })
           }
           const gradeStartTimes = await integration.setGradeStartTime(grade, startTime)
+          await persistAfterChange()
           const bell = buildConfiguredBell(settingsStore.get(), grade)
           return new Response(JSON.stringify({
             success: true,
@@ -986,6 +1006,7 @@ export default {
             }
           }
           const assignment = await integration.saveAssignment(sectionId, subjectId, teacherId)
+          await persistAfterChange()
           return new Response(JSON.stringify({ success: true, assignment }), {
             headers: { 'Content-Type': 'application/json', ...corsHeaders }
           })
@@ -1002,6 +1023,7 @@ export default {
           const payload = body && (body.snapshot || body.database || body.data || body)
           const fileName = storeText(body && (body.fileName || body.file_name)) || null
           const imported = dataStore.importSnapshot(payload, fileName)
+          await persistAfterChange()
           return new Response(JSON.stringify({
             success: true,
             message: 'Database imported',
@@ -1039,6 +1061,7 @@ export default {
         try {
           const body = await request.json()
           const settings = settingsStore.save(body && body.settings ? body.settings : body)
+          await persistAfterChange()
           return new Response(JSON.stringify({
             success: true,
             settings,
@@ -1064,6 +1087,7 @@ export default {
         dataStore.hgpSchedules = []
         dataStore.meta = { importedAt: null, fileName: null, schoolYear: null, term: null, source: null }
         const settings = settingsStore.reset()
+        await persistAfterChange()
         return new Response(JSON.stringify({ success: true, settings, database: dataStore.getMeta() }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
@@ -1596,6 +1620,85 @@ function buildFridayBell(settings, program) {
     rows.push({ period: periods + 1, label: null, break: false, openTime: true, start: formatMinutes(cursor), end: formatMinutes(openEnd), minutes: openEnd - cursor })
   }
   return rows
+}
+
+/** ========== SHARED WORKSPACE STORAGE (D1) ========== */
+/**
+ * One JSON row holds the whole workspace: imported subjects, teachers,
+ * sections, learning areas, assignments, start times and admin settings.
+ * Every deployment reads it before answering and writes it after a change, so
+ * the admin and the teachers work on the same records.
+ */
+const WORKSPACE_ROW_ID = 1
+let workspaceSchemaReady = false
+
+async function ensureWorkspaceTable(env) {
+  if (workspaceSchemaReady) return
+  await env.DB.prepare(
+    'CREATE TABLE IF NOT EXISTS workspace (id INTEGER PRIMARY KEY, snapshot TEXT NOT NULL, updated_at TEXT NOT NULL)'
+  ).run()
+  workspaceSchemaReady = true
+}
+
+function workspaceSnapshot() {
+  return {
+    meta: { ...dataStore.meta },
+    subjects: dataStore.subjects,
+    teachers: dataStore.teachers,
+    sections: dataStore.sections,
+    learningAreas: dataStore.learningAreas,
+    assignments: dataStore.assignments,
+    hgpSchedules: dataStore.hgpSchedules,
+    gradeStartTimes: dataStore.gradeStartTimes,
+    settings: settingsStore.get()
+  }
+}
+
+function applyWorkspaceSnapshot(snapshot) {
+  const source = snapshot && typeof snapshot === 'object' ? snapshot : {}
+  const list = value => (Array.isArray(value) ? value : [])
+  dataStore.subjects = list(source.subjects)
+  dataStore.teachers = list(source.teachers)
+  dataStore.sections = list(source.sections)
+  dataStore.learningAreas = list(source.learningAreas)
+  dataStore.assignments = list(source.assignments)
+  dataStore.hgpSchedules = list(source.hgpSchedules)
+  dataStore.meta = {
+    importedAt: null,
+    fileName: null,
+    schoolYear: null,
+    term: null,
+    source: null,
+    ...(source.meta && typeof source.meta === 'object' ? source.meta : {})
+  }
+  if (source.settings && typeof source.settings === 'object') {
+    settingsStore.value = normalizeAdminSettings(source.settings)
+  }
+  dataStore.gradeStartTimes = source.gradeStartTimes && typeof source.gradeStartTimes === 'object'
+    ? { ...source.gradeStartTimes }
+    : gradeStartTimesFromSettings(settingsStore.value)
+}
+
+async function loadWorkspace(env) {
+  try {
+    await ensureWorkspaceTable(env)
+    const row = await env.DB.prepare('SELECT snapshot FROM workspace WHERE id = ?')
+      .bind(WORKSPACE_ROW_ID)
+      .first()
+    if (!row || !row.snapshot) return
+    applyWorkspaceSnapshot(JSON.parse(row.snapshot))
+  } catch (error) {
+    console.error('Workspace load failed:', error.message)
+  }
+}
+
+async function saveWorkspace(env) {
+  await ensureWorkspaceTable(env)
+  const snapshot = JSON.stringify(workspaceSnapshot())
+  await env.DB.prepare(
+    'INSERT INTO workspace (id, snapshot, updated_at) VALUES (?, ?, ?) ' +
+    'ON CONFLICT(id) DO UPDATE SET snapshot = excluded.snapshot, updated_at = excluded.updated_at'
+  ).bind(WORKSPACE_ROW_ID, snapshot, new Date().toISOString()).run()
 }
 
 const settingsStore = {

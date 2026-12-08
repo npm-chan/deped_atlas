@@ -1,20 +1,19 @@
-/* ATLAS static-hosting adapter
+/* ATLAS API adapter
  *
- * The workspace normally runs behind scheduler/worker.js, which serves /api/*.
- * When the same public/ folder is published on a static host (GitHub Pages),
- * there is no server, so every /api/* request would fail.
+ * Three ways this page can reach its API, tried in order:
+ *   1. same-origin /api/*        -> the Worker is serving this page (Sites deployment)
+ *   2. window.ATLAS_REMOTE_API   -> the shared Worker deployment (GitHub Pages build)
+ *   3. the bundled Worker module -> browser-only mode, persisted in localStorage
  *
- * This adapter keeps the app working there:
- *   1. it tries the real API first and only falls back when no JSON API answers;
- *   2. the fallback runs the very same Worker module (public/atlas-api.js) in
- *      the browser, so routes, validation and scheduling stay identical;
- *   3. the workspace is mirrored into localStorage, so an imported database,
- *      settings and edits survive a page reload.
+ * public/atlas-config.js points ATLAS_REMOTE_API at the deployed Worker, so the
+ * static GitHub Pages build writes into the same shared database as the
+ * deployed app instead of keeping data in one browser.
  */
 (function () {
   "use strict";
 
   var API_PREFIX = "/api/";
+  var REMOTE_API = String((window && window.ATLAS_REMOTE_API) || "").replace(/\/+$/, "");
   var STORAGE_KEY = "atlas-static-workspace-v1";
   var API_MODULE_URL = new URL("atlas-api.js", document.baseURI).href;
 
@@ -23,7 +22,7 @@
   var localApi = null;
   var localApiPromise = null;
   var modePromise = null;
-  var useLocalApi = false;
+  var mode = "unknown";
   var readyPromise = null;
   var persistTimer = null;
 
@@ -43,6 +42,19 @@
     var type = (response.headers.get("content-type") || "").toLowerCase();
     return type.indexOf("application/json") !== -1;
   }
+
+  function readLocalSnapshot() {
+    try {
+      var stored = localStorage.getItem(STORAGE_KEY);
+      if (!stored) return null;
+      var payload = JSON.parse(stored);
+      return payload && payload.snapshot ? payload : null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /* ---------- browser-only mode ---------- */
 
   function loadApi() {
     if (!localApiPromise) {
@@ -64,20 +76,8 @@
   }
 
   function restoreWorkspace(api) {
-    var stored = null;
-    try {
-      stored = localStorage.getItem(STORAGE_KEY);
-    } catch (error) {
-      return Promise.resolve();
-    }
-    if (!stored) return Promise.resolve();
-    var payload = null;
-    try {
-      payload = JSON.parse(stored);
-    } catch (error) {
-      return Promise.resolve();
-    }
-    if (!payload || !payload.snapshot) return Promise.resolve();
+    var payload = readLocalSnapshot();
+    if (!payload) return Promise.resolve();
     var request = localRequest(
       new URL("/api/admin/import", location.origin),
       "POST",
@@ -138,19 +138,66 @@
     return response;
   }
 
-  // One probe decides the mode for the whole page: a JSON answer means the
-  // Worker is serving this build; anything else (a static host 404 page)
-  // means the bundled API has to answer instead.
+  /* ---------- remote (shared) mode ---------- */
+
+  function remoteUrl(url) {
+    return REMOTE_API + url.pathname.replace(/^\/api/, "") + url.search;
+  }
+
+  // A teacher opening the page for the first time gets the database that was
+  // still only in this browser uploaded once, so the upgrade does not lose it.
+  async function seedSharedWorkspace() {
+    var flagKey = "atlas-seeded:" + REMOTE_API;
+    var payload = readLocalSnapshot();
+    try {
+      if (localStorage.getItem(flagKey)) return;
+      if (!payload) {
+        localStorage.setItem(flagKey, "1");
+        return;
+      }
+      var response = await nativeFetch(REMOTE_API + "/admin/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ snapshot: payload.snapshot, fileName: payload.fileName || "Browser workspace" })
+      });
+      if (!response.ok) return;
+      localStorage.setItem(flagKey, "1");
+    } catch (error) {
+      console.warn("[ATLAS] The browser workspace could not be uploaded to the shared server:", error && error.message);
+    }
+  }
+
+  /* ---------- mode detection ---------- */
+
+  async function probe(url) {
+    try {
+      var response = await nativeFetch(url, { cache: "no-store" });
+      if (!isJson(response)) return null;
+      return await response.json().catch(function () { return {}; });
+    } catch (error) {
+      return null;
+    }
+  }
+
   function detectMode() {
     if (!modePromise) {
-      modePromise = nativeFetch(API_PREFIX + "health", { cache: "no-store" }).then(function (response) {
-        return isJson(response) ? "server" : "local";
-      }, function () {
-        return "local";
-      }).then(function (mode) {
-        useLocalApi = mode === "local";
+      modePromise = (async function () {
+        var health = await probe(API_PREFIX + "health");
+        if (health) {
+          mode = "server";
+          return mode;
+        }
+        if (REMOTE_API) {
+          var remoteHealth = await probe(REMOTE_API + "/health");
+          if (remoteHealth) {
+            mode = "remote";
+            if (remoteHealth.mode === "empty") await seedSharedWorkspace();
+            return mode;
+          }
+        }
+        mode = "local";
         return mode;
-      });
+      })();
     }
     return modePromise;
   }
@@ -158,14 +205,18 @@
   window.fetch = function (input, init) {
     var url = apiUrl(input);
     if (!url) return nativeFetch(input, init);
-    return detectMode().then(function (mode) {
-      if (mode === "server") return nativeFetch(input, init);
+    return detectMode().then(function (detected) {
+      if (detected === "server") return nativeFetch(input, init);
+      if (detected === "remote") return nativeFetch(remoteUrl(url), init);
       return localFetch(input, init, url);
     });
   };
 
-  // Expose the mode so the page (and its tests) can tell which API is answering.
+  // Exposed for diagnostics and tests.
+  Object.defineProperty(window, "ATLAS_API_MODE", {
+    get: function () { return mode; }
+  });
   Object.defineProperty(window, "ATLAS_STANDALONE", {
-    get: function () { return useLocalApi; }
+    get: function () { return mode === "local"; }
   });
 })();
