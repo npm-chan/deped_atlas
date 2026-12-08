@@ -1,0 +1,8 @@
+{
+  "name": "ATLAS Scheduler",
+  "siteId": "6ad3718c-0677-4aa3-aade-f8036c679666",
+  "previewUrl": "https://atlas-scheduler-lwjdft-preview.freebuff.site",
+  "productionUrl": "https://atlas-scheduler-lwjdft.freebuff.site",
+  "api": "https://atlas-scheduler-lwjdft-preview.freebuff.site/api",
+  "storage": { "binding": "DB", "kind": "d1", "environment": "preview" }
+}
