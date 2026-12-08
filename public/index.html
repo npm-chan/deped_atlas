@@ -1,0 +1,2054 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ATLAS · Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #eef3f8;
+      --panel: #ffffff;
+      --panel-2: #f7fafc;
+      --ink: #10263b;
+      --muted: #5d7488;
+      --line: #d9e3ec;
+      --accent: #0f7c86;
+      --accent-2: #0b5f68;
+      --accent-soft: #e3f4f4;
+      --navy: #0c2740;
+      --navy-2: #081a2b;
+      --error: #c0392b;
+      --warn: #b26a00;
+      --success: #1b7f5a;
+      --info: #1565c0;
+      --radius: 10px;
+      --shadow: 0 1px 2px rgba(16, 38, 59, 0.06), 0 8px 24px rgba(16, 38, 59, 0.04);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      min-height: 100vh;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    button, input, select { font: inherit; color: inherit; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    h1, h2, h3, p { margin: 0; }
+
+    .shell { display: flex; min-height: 100vh; }
+
+    /* ---------- sidebar ---------- */
+    .sidebar {
+      width: 232px; flex: 0 0 232px;
+      background: linear-gradient(180deg, #0c2740 0%, #081a2b 100%);
+      color: #cfe0ee;
+      display: flex; flex-direction: column;
+      padding: 20px 12px 16px;
+      position: sticky; top: 0; height: 100vh;
+    }
+    .brand { display: flex; align-items: center; gap: 9px; padding: 0 8px 4px; }
+    .brand-mark {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: linear-gradient(150deg, #2ad4c4, #0f7c86);
+      display: grid; place-items: center; color: #04201f; font-weight: 800; font-size: 16px;
+    }
+    .brand-name { font-size: 17px; font-weight: 700; color: #fff; letter-spacing: .02em; }
+    .brand-tag {
+      font-size: 8.5px; letter-spacing: .12em; text-transform: uppercase;
+      color: #7fa0b8; padding: 8px 8px 2px; line-height: 1.5;
+    }
+    .workspace-tag { font-size: 10px; color: #6f8ea6; padding: 8px 8px 12px; border-bottom: 1px solid rgba(255,255,255,.08); }
+    .nav { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; overflow-y: auto; }
+    .nav button {
+      display: flex; align-items: center; gap: 9px; width: 100%; text-align: left;
+      padding: 8px 10px; border: 1px solid transparent; background: transparent;
+      color: #a9bed0; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 500;
+      transition: background .15s, color .15s;
+    }
+    .nav button:hover { background: rgba(255,255,255,.06); color: #fff; }
+    .nav button.active { background: rgba(42,212,196,.16); color: #5fe3d6; }
+    .nav .icon { width: 15px; height: 15px; flex: 0 0 15px; opacity: .9; }
+    .sidebar-foot { margin-top: auto; padding: 12px 8px 0; border-top: 1px solid rgba(255,255,255,.08); font-size: 9.5px; line-height: 1.55; color: #6f8ea6; }
+
+    /* ---------- main ---------- */
+    .main { flex: 1; min-width: 0; padding: 22px 26px 70px; }
+    .topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 20px; flex-wrap: wrap; }
+    h1 { font-size: 21px; font-weight: 700; letter-spacing: -0.01em; }
+    .page-sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+    .top-chips { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; justify-content: flex-end; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; background: var(--panel);
+      border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
+      font-size: 11px; color: var(--muted); box-shadow: 0 1px 1px rgba(16,38,59,.03);
+      white-space: nowrap;
+    }
+    .pill strong { color: var(--ink); font-weight: 600; }
+    .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
+    .pill.bad .dot { background: var(--error); }
+    .pill-btn { cursor: pointer; }
+    .pill-btn:hover { border-color: #b7c8d6; }
+
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 8px 13px; border-radius: 7px; border: 1px solid transparent;
+      font-weight: 600; font-size: 12px; cursor: pointer; white-space: nowrap;
+      transition: background .15s, border-color .15s, transform .1s;
+    }
+    .btn:active { transform: translateY(1px); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-2); }
+    .btn-ghost { background: var(--panel); border-color: var(--line); color: var(--ink); }
+    .btn-ghost:hover:not(:disabled) { border-color: #b7c8d6; background: var(--panel-2); }
+    .btn-danger { background: #fdecea; border-color: #f3c3bd; color: var(--error); }
+    .btn-small { padding: 4px 8px; font-size: 10.5px; border-radius: 6px; }
+
+    .card {
+      background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 18px; margin-bottom: 16px; box-shadow: var(--shadow);
+    }
+    .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+    .card-head h2 { font-size: 14px; font-weight: 700; }
+    .card-head .hint { color: var(--muted); font-size: 11px; margin-top: 2px; }
+    .muted { color: var(--muted); }
+    .small { font-size: 11.5px; }
+    .tiny { font-size: 10.5px; }
+
+    .grid { display: grid; gap: 14px; }
+    .g2 { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .g3 { grid-template-columns: repeat(3, minmax(0,1fr)); }
+    .g4 { grid-template-columns: repeat(4, minmax(0,1fr)); }
+
+    /* KPIs */
+    .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); }
+    .kpi .label { font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+    .kpi .value { font-size: 30px; font-weight: 700; color: var(--accent-2); margin: 6px 0 2px; letter-spacing: -0.02em; }
+    .kpi .note { font-size: 11px; color: var(--muted); }
+
+    /* Quick actions */
+    .quick-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px; }
+    .quick {
+      display: flex; align-items: center; gap: 10px; text-align: left;
+      background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+      padding: 13px 12px; cursor: pointer; color: var(--ink);
+      transition: border-color .15s, box-shadow .15s, transform .1s;
+    }
+    .quick:hover { border-color: #a9c3d4; box-shadow: 0 4px 12px rgba(16,38,59,.07); transform: translateY(-1px); }
+    .quick .qi { font-size: 17px; line-height: 1; width: 22px; text-align: center; }
+    .quick .ql { font-size: 11.5px; font-weight: 600; }
+
+    /* Chips / badges */
+    .chip {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 5px;
+      font-size: 10px; font-weight: 600; background: var(--accent-soft); color: var(--accent-2);
+      white-space: nowrap;
+    }
+    .chip.error { background: #fdecea; color: var(--error); }
+    .chip.warning { background: #fff4e0; color: var(--warn); }
+    .chip.info { background: #e8f1fc; color: var(--info); }
+    .chip.neutral { background: #f1f5f8; color: var(--muted); }
+    .chip.border { border: 1px solid var(--line); }
+
+    /* Forms */
+    .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+    .field label { font-size: 10.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    .input {
+      width: 100%; padding: 8px 10px; background: var(--panel);
+      border: 1px solid var(--line); border-radius: 7px; font-size: 12px; color: var(--ink);
+    }
+    .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(15,124,134,.12); }
+    select.input { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M2 5l6 6 6-6' stroke='%235d7488' stroke-width='1.8'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 9px center; padding-right: 26px; }
+    .inline { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
+    .inline .field { flex: 1; min-width: 140px; margin-bottom: 0; }
+    .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-left: auto; }
+    .form-panel { background: var(--panel-2); border: 1px dashed #c6d6e2; border-radius: 8px; padding: 14px; margin-top: 12px; }
+
+    /* Tables */
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      text-align: left; font-size: 9.5px; text-transform: uppercase; letter-spacing: .07em;
+      color: var(--muted); font-weight: 700; padding: 7px 9px; border-bottom: 1px solid var(--line);
+      white-space: nowrap; background: var(--panel-2);
+    }
+    td { padding: 9px; border-bottom: 1px solid #e8eff5; font-size: 12px; vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: #fafcfe; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--accent-2); font-weight: 600; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+    .empty { padding: 26px 12px; text-align: center; color: var(--muted); font-size: 12px; }
+    .table-note { padding: 8px 10px; font-size: 10.5px; color: var(--muted); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+
+    /* Paper class schedule */
+    .paper { background: #fff; color: #0f172a; border: 1px solid #c3d3df; border-radius: 4px; padding: 10px 10px 16px; }
+    .paper-head { border: 2px solid #10283d; }
+    .paper-title { text-align: center; font-family: Georgia, 'Times New Roman', serif; font-weight: 700; font-size: 15px; letter-spacing: .01em; padding: 9px 8px; background: #eef7f8; text-transform: uppercase; }
+    .paper-sub { text-align: center; font-size: 10.5px; font-weight: 600; padding: 5px 8px; border-top: 1px solid #10283d; }
+    .paper-meta { font-size: 9.5px; color: #52677a; padding: 5px 4px 8px; }
+    .paper-band { background: #eef7f8; color: #0f7c86; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 5px 8px; margin: 0 0 0; border: 1px solid #b9cbd8; border-bottom: none; }
+    .paper table { width: 100%; border-collapse: collapse; }
+    .paper th { background: #f4f8fa; color: #10283d; font-size: 9px; letter-spacing: .06em; border: 1px solid #b9cbd8; padding: 5px; text-align: center; text-transform: uppercase; }
+    .paper td { border: 1px solid #d7e3ec; padding: 7px 4px; text-align: center; font-size: 10px; font-weight: 600; text-transform: uppercase; color: #1a2e42; }
+    .paper td.time { width: 96px; font-size: 8.5px; color: #33475b; background: #f8fbfc; text-transform: none; font-weight: 500; }
+    .paper tr.break td { background: #e8eef4; font-size: 8px; letter-spacing: .08em; color: #33475b; font-weight: 700; }
+    .paper .paper-empty { padding: 40px 16px; text-align: center; color: #52677a; font-size: 12px; }
+    .paper .paper-empty.error { color: #b3261e; }
+    .paper-wrap { overflow-x: auto; }
+
+    .paper .tt-subject { display: block; }
+    .paper .tt-teacher { display: block; font-size: 7.5px; font-weight: 500; color: #52677a; text-transform: none; letter-spacing: 0; margin-top: 2px; }
+    .paper .tt-teacher.warn { color: #b3261e; }
+    .paper td.open { color: #7a8fa2; font-size: 8.5px; font-weight: 500; text-transform: none; background: #fbfdfe; }
+
+    /* Conflicts */
+    .conflict { padding: 10px 12px; border-radius: 7px; background: var(--panel-2); border-left: 3px solid var(--line); margin-bottom: 7px; }
+    .conflict.error { border-left-color: var(--error); }
+    .conflict.warning { border-left-color: var(--warn); }
+    .conflict.info { border-left-color: var(--info); }
+    .conflict .desc { font-size: 12px; font-weight: 600; }
+    .conflict .fix { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .badge-row { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 6px; }
+    .badge { border: 1px solid var(--line); border-radius: 7px; padding: 7px; text-align: center; background: var(--panel-2); }
+    .badge .n { font-size: 9px; color: var(--muted); font-weight: 700; text-transform: uppercase; }
+    .badge .s { font-size: 10.5px; font-weight: 700; margin-top: 2px; color: var(--muted); }
+    .badge.ok { border-color: #b6e0cf; background: #f1faf6; }
+    .badge.ok .s { color: var(--success); }
+    .badge.bad { border-color: #f3c3bd; background: #fdf5f4; }
+    .badge.bad .s { color: var(--error); }
+
+    .banner { display: flex; gap: 8px; padding: 10px 12px; border-radius: 7px; margin-bottom: 14px; font-size: 11.5px; background: #e8f1fc; border: 1px solid #c3d9f5; color: #164a86; }
+    .banner.warn { background: #fff7e8; border-color: #f2dcb3; color: #7a4d00; }
+    .banner.err { background: #fdf2f0; border-color: #f3c3bd; color: #8c2b1f; }
+
+    .url-box { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .live-frame { width: 100%; height: 460px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+
+    /* Modal + assistant */
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(8, 24, 39, .5); display: none; align-items: center; justify-content: center; z-index: 60; padding: 20px; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--panel); border-radius: 12px; width: 560px; max-width: 100%; max-height: 88vh; overflow: auto; padding: 20px; box-shadow: 0 24px 60px rgba(4,18,30,.35); }
+    .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+    .modal-head h2 { font-size: 16px; font-weight: 700; }
+    .modal-close { border: none; background: transparent; font-size: 18px; cursor: pointer; color: var(--muted); line-height: 1; }
+    .tour-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+    .tour-step { display: flex; gap: 9px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); font-size: 11.5px; }
+    .tour-step .n { width: 19px; height: 19px; flex: 0 0 19px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-2); font-weight: 700; display: grid; place-items: center; font-size: 9.5px; }
+    .assistant-fab {
+      position: fixed; right: 20px; bottom: 20px; z-index: 40;
+      background: var(--navy); color: #fff; border: none; border-radius: 999px;
+      padding: 11px 16px; font-size: 12px; font-weight: 600; cursor: pointer;
+      box-shadow: 0 10px 26px rgba(8,26,43,.35); display: inline-flex; gap: 7px; align-items: center;
+    }
+    .assistant-fab:hover { background: #123a5b; }
+    .ai-log { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; max-height: 260px; overflow-y: auto; }
+    .ai-msg { padding: 9px 11px; border-radius: 8px; font-size: 11.5px; background: var(--panel-2); border: 1px solid var(--line); }
+    .ai-msg.me { background: var(--accent-soft); border-color: #bfe3e2; }
+
+    /* Toasts */
+    .toast-host { position: fixed; right: 18px; bottom: 74px; z-index: 70; display: flex; flex-direction: column; gap: 7px; }
+    .toast { background: #14324a; color: #fff; border-radius: 7px; padding: 9px 13px; font-size: 11.5px; max-width: 340px; box-shadow: 0 10px 26px rgba(8,26,43,.3); }
+    .toast.error { background: #8c2b1f; }
+    .toast.warn { background: #7a4d00; }
+
+    @media (max-width: 1180px) {
+      .g4 { grid-template-columns: repeat(2, minmax(0,1fr)); }
+      .quick-grid { grid-template-columns: repeat(3, minmax(0,1fr)); }
+      .badge-row { grid-template-columns: repeat(4, minmax(0,1fr)); }
+    }
+    @media (max-width: 900px) {
+      .shell { display: block; }
+      .sidebar { width: auto; height: auto; position: static; flex-direction: row; align-items: center; overflow-x: auto; padding: 10px 12px; gap: 8px; }
+      .brand { flex: 0 0 auto; }
+      .brand-tag, .workspace-tag, .sidebar-foot { display: none; }
+      .nav { flex-direction: row; margin-top: 0; }
+      .nav button { white-space: nowrap; padding: 6px 9px; font-size: 11px; }
+      .nav .icon { display: none; }
+      .main { padding: 16px 14px 60px; }
+      .g2, .g3 { grid-template-columns: 1fr; }
+      .quick-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+      h1 { font-size: 18px; }
+      .top-chips { justify-content: flex-start; }
+    }
+    @media print {
+      body { background: #fff; }
+      body.printing .sidebar, body.printing .topbar, body.printing .no-print { display: none !important; }
+      body.printing .main { padding: 0; }
+      body.printing #view > *:not(.print-target) { display: none !important; }
+      body.printing .print-target { display: block !important; border: none; box-shadow: none; padding: 0; }
+      body.printing .print-target .card-head, body.printing .print-target .toolbar { display: none !important; }
+      body.printing .paper { border: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">A</div>
+        <div class="brand-name">ATLAS</div>
+      </div>
+      <div class="brand-tag">Automated Teaching Loads &amp;<br>Class Schedules</div>
+      <div class="workspace-tag">Shared school workspace</div>
+
+      <nav class="nav" id="nav" aria-label="Sections">
+        <button data-view="dashboard" class="active"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Dashboard</button>
+        <button data-view="years"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 9h18"/></svg>School Year &amp; Terms</button>
+        <button data-view="teachers"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M17 8h4M19 6v4"/></svg>Teachers &amp; Loads</button>
+        <button data-view="areas"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>Specializations &amp; Learning Areas</button>
+        <button data-view="subjects"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>Subjects</button>
+        <button data-view="sections"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="3.2"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg>Sections</button>
+        <button data-view="classroom"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></svg>Classroom Schedule</button>
+        <button data-view="conflicts"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Schedule Conflicts</button>
+        <button data-view="reports"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 3v18h18"/><rect x="7" y="11" width="3" height="6"/><rect x="12" y="7" width="3" height="10"/><rect x="17" y="13" width="3" height="4"/></svg>Reports</button>
+        <button data-view="admin"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9 2 2 0 1 1-2.8 2.8 1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0 1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3 2 2 0 1 1-2.8-2.8 1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9 2 2 0 1 1 2.8-2.8 1.7 1.7 0 0 0 1.9.3H10a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0 1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3 2 2 0 1 1 2.8 2.8 1.7 1.7 0 0 0-.3 1.9V10a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4 1.7 1.7 0 0 0-1.6 1z"/></svg>Admin Settings</button>
+      </nav>
+
+      <div class="sidebar-foot">
+        DepEd MATATAG Curriculum (Grades 7–10),<br>
+        DO 010 s. 2024, and the 2016 SHS<br>
+        Curriculum (Grades 11–12, including<br>
+        TechPro, ACADS, Both, and custom<br>
+        Track/Strand options).
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">Dashboard</h1>
+          <p class="page-sub" id="pageSub">Overview of teaching loads and today's bell schedule</p>
+        </div>
+        <div class="top-chips">
+          <span class="pill" id="saveChip"><span class="dot"></span><span id="saveText">Saved</span></span>
+          <span class="pill" id="netChip"><span class="dot"></span><span id="netText">Online · synced</span></span>
+          <button class="pill pill-btn" data-go="years">School Year <strong id="yearChip">2026–2027</strong></button>
+          <button class="pill pill-btn" data-go="years">Currently generated for <strong id="termChip">1st Term</strong></button>
+          <span class="pill">Earliest class starts <strong id="earliestChip">7:00 AM</strong></span>
+          <button class="pill pill-btn" id="tourBtn">✦ Guided Tour</button>
+          <span class="pill">Shared workspace</span>
+        </div>
+      </header>
+
+      <div id="view" aria-live="polite"></div>
+    </main>
+  </div>
+
+  <button class="assistant-fab no-print" id="assistantBtn">✦ Ask ATLAS AI</button>
+  <div class="toast-host" id="toasts"></div>
+  <div class="modal-backdrop" id="modal"><div class="modal" id="modalBody"></div></div>
+
+  <script>
+    "use strict";
+
+    const API_BASE = "/api";
+    const LIVE_ATLAS_URL = "https://site-e8bcba0868e54cfd830f72ae52278f8e.freebuff.page";
+    const TERMS = ["1st", "2nd", "3rd", "4th"];
+    const GRADES = [7, 8, 9, 10, 11, 12];
+    const TT_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday"];
+
+    const TT_CORE = [
+      { kind: "period", period: 1, time: "7:00 AM – 8:00 AM" },
+      { kind: "period", period: 2, time: "8:00 AM – 9:00 AM" },
+      { kind: "period", period: 3, time: "9:00 AM – 10:00 AM" },
+      { kind: "break", time: "10:00 AM – 10:20 AM", label: "Morning Break" },
+      { kind: "period", period: 4, time: "10:20 AM – 11:20 AM" },
+      { kind: "period", period: 5, time: "11:20 AM – 12:20 PM" },
+      { kind: "break", time: "12:20 PM – 1:00 PM", label: "Lunch Break", lunch: true },
+      { kind: "period", period: 6, time: "1:00 PM – 2:00 PM" }
+    ];
+
+    const TT_FRIDAY = [
+      { kind: "period", period: 1, time: "7:30 AM – 8:30 AM" },
+      { kind: "period", period: 2, time: "8:30 AM – 9:30 AM" },
+      { kind: "break", time: "9:30 AM – 10:00 AM", label: "Morning Break" },
+      { kind: "period", period: 3, time: "10:00 AM – 11:00 AM" },
+      { kind: "period", period: 4, time: "11:00 AM – 12:00 PM" },
+      { kind: "break", time: "12:00 PM – 1:00 PM", label: "Lunch Break", lunch: true },
+      { kind: "period", period: 5, time: "1:00 PM – 2:00 PM" },
+      { kind: "break", time: "2:00 PM – 2:15 PM", label: "Afternoon Break" },
+      { kind: "period", period: 6, time: "2:15 PM – 3:00 PM" }
+    ];
+
+    const START_OPTIONS = (() => {
+      const options = [];
+      for (let minutes = 5 * 60 + 30; minutes <= 9 * 60; minutes += 30) {
+        const hours24 = Math.floor(minutes / 60);
+        const mins = minutes % 60;
+        const suffix = hours24 >= 12 ? "PM" : "AM";
+        const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
+        options.push(hours12 + ":" + String(mins).padStart(2, "0") + " " + suffix);
+      }
+      return options;
+    })();
+
+
+    const state = {
+      view: "dashboard",
+      mode: "checking",
+      health: null,
+      config: null,
+      subjects: [],
+      teachers: [],
+      sections: [],
+      areas: [],
+      summary: null,
+      bell: [],
+      status: null,
+      term: "1st",
+      schoolYear: "No school year",
+      sectionId: null,
+      generated: null,
+      generatedTerm: null,
+      validation: null,
+      sectionGrade: 7,
+      teacherGrade: "all",
+      assignments: [],
+      gradeStartTimes: {},
+      editTeacherId: null,
+      assignSectionId: null,
+      assignSubjectId: null,
+      assignTeacherId: null,
+      query: "",
+      level: "all",
+      teacherQuery: "",
+      teacherLevel: "all",
+      saveStatus: "saved",
+      openForm: null,
+      years: [],
+      live: { checked: false, reachable: null, ms: null, embedded: false },
+      imported: { snapshot: null, fileName: "", counts: null, error: "", importing: false },
+      dataset: null,
+      settings: null,
+      tourStep: 0
+    };
+
+    /* ---------- helpers ---------- */
+
+    function esc(value) {
+      return String(value == null ? "" : value).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    }
+
+    function toast(message, kind) {
+      const host = document.getElementById("toasts");
+      const node = document.createElement("div");
+      node.className = "toast" + (kind ? " " + kind : "");
+      node.textContent = message;
+      host.appendChild(node);
+      setTimeout(() => { node.style.opacity = "0"; node.style.transition = "opacity .25s"; }, 3200);
+      setTimeout(() => node.remove(), 3450);
+    }
+
+    async function api(path, options) {
+      const res = await fetch(API_BASE + path, options);
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (e) { data = { error: text.slice(0, 200) }; }
+      if (!res.ok) {
+        const message = (data && (data.error || (data.errors && data.errors.join(", ")))) || ("HTTP " + res.status);
+        throw new Error(message);
+      }
+      return data;
+    }
+
+    function post(path, body) {
+      return api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    }
+
+    function termLabel(term) {
+      return String(term || "1st") + " Term";
+    }
+
+    function adviserSurname(name) {
+      const parts = String(name || "").trim().split(/\s+/);
+      return (parts[parts.length - 1] || "Unassigned").toUpperCase();
+    }
+
+    function sectionLabel(section) {
+      if (!section) return "No section";
+      return "Grade " + section.grade + " — " + adviserSurname(section.adviserName);
+    }
+
+    function sectionLine(section) {
+      return section ? "Grade " + section.grade + " — " + section.name : "";
+    }
+
+    function setSave(status) {
+      state.saveStatus = status;
+      const chip = document.getElementById("saveChip");
+      const text = document.getElementById("saveText");
+      if (!chip || !text) return;
+      chip.classList.toggle("bad", status === "failed");
+      text.textContent = status === "saving" ? "Saving…" : status === "failed" ? "Save failed" : "Saved";
+    }
+
+    function setMode(mode) {
+      state.mode = mode;
+      const chip = document.getElementById("netChip");
+      const text = document.getElementById("netText");
+      if (!chip || !text) return;
+      chip.classList.toggle("bad", mode !== "online");
+      text.textContent = mode === "checking" ? "Checking…" : mode === "online" ? "Online · synced" : mode === "empty" ? "No database" : "API unreachable";
+    }
+
+    function currentSection() {
+      return state.sections.find(section => section.id === state.sectionId) || state.sections[0] || null;
+    }
+
+    /* ---------- data ---------- */
+
+    async function loadData(silent) {
+      setMode("checking");
+      setSave("saving");
+      const results = await Promise.allSettled([
+        api("/health"), api("/subjects"), api("/teachers"), api("/sections"),
+        api("/learning-areas"), api("/summary"), api("/config"), api("/policies/status"), api("/bell-schedule"),
+        api("/assignments"), api("/admin/grade-start-times"), api("/admin/dataset"), api("/admin/settings")
+      ]);
+      const value = index => results[index].status === "fulfilled" ? results[index].value : null;
+
+      const health = value(0);
+      const subjectPayload = value(1);
+      const teacherPayload = value(2);
+      const sectionPayload = value(3);
+      const areaPayload = value(4);
+      state.summary = value(5);
+      state.config = value(6);
+      state.status = value(7);
+      state.bell = (value(8) && value(8).bellSchedule) || [];
+      state.assignments = (value(9) && value(9).assignments) || [];
+      state.gradeStartTimes = (value(10) && value(10).gradeStartTimes) || {};
+      state.dataset = (value(11) && value(11).database) || null;
+      state.settings = (value(12) && value(12).settings) || state.settings;
+      state.health = health;
+
+      const online = Boolean(health);
+      state.subjects = (subjectPayload && subjectPayload.subjects) || [];
+      state.teachers = (teacherPayload && teacherPayload.teachers) || [];
+      state.sections = (sectionPayload && sectionPayload.sections) || [];
+      state.areas = (areaPayload && areaPayload.areas) || [];
+
+      if (!state.sectionId && state.sections.length) state.sectionId = state.sections[0].id;
+      if (!state.assignSectionId && state.sections.length) state.assignSectionId = state.sections[0].id;
+      if (!state.assignTeacherId && state.teachers.length) state.assignTeacherId = state.teachers[0].id;
+      setMode(online ? (health.mode === "empty" ? "empty" : "online") : "offline");
+      setSave(online ? "saved" : "failed");
+
+      if (!state.generated && state.sections.length) await refreshPreview(true);
+      render();
+      if (!silent) toast("Workspace refreshed");
+    }
+
+    async function refreshPreview(silent) {
+      const section = currentSection();
+      if (!section || state.mode === "checking") return;
+      try {
+        const payload = await post("/schedule/generate", { workingTerm: state.term, gradeLevel: section.grade, sectionId: section.id });
+        state.generated = payload;
+        state.generatedTerm = state.term;
+        if (payload && payload.schedule && payload.schedule.bellSchedule) state.bell = payload.schedule.bellSchedule;
+      } catch (error) {
+        state.generated = { error: error.message };
+      }
+      if (!silent) render();
+    }
+
+    /* ---------- paper schedule ---------- */
+
+    function schedMaps(generated) {
+      const core = {}, friday = {};
+      ((generated && generated.schedule && generated.schedule.days) || []).forEach(day => {
+        (day.periods || []).forEach(entry => {
+          if (day.day === "Friday") friday[entry.period] = entry;
+          else core[day.day + ":" + entry.period] = entry;
+        });
+      });
+      return { core: core, friday: friday };
+    }
+
+    function paperCell(entry, openTime) {
+      if (!entry) return openTime ? '<td class="open">Open time</td>' : '<td class="empty">—</td>';
+      const subject = entry.subject || {};
+      const teacher = subject.teacherName
+        ? '<span class="tt-teacher">' + esc(subject.teacherName) + '</span>'
+        : '<span class="tt-teacher warn">Unassigned</span>';
+      return '<td title="' + esc(subject.code || "") + '"><span class="tt-subject">' + esc(subject.name || subject.code || "") + "</span>" + teacher + "</td>";
+    }
+
+    function paperSchedule(generated, section) {
+      const label = sectionLabel(section);
+      const adviser = section && section.adviserName ? section.adviserName : "Adviser not assigned";
+      const room = section && section.room ? section.room : "Room JHS Building";
+      const schoolName = (state.settings && state.settings.schoolName) || "";
+      const head = '<div class="paper-head">' + (schoolName ? '<div class="paper-sub" style="font-weight:700;letter-spacing:.08em;text-transform:uppercase">' + esc(schoolName) + '</div>' : '') + '<div class="paper-title">Class Schedule - ' + esc(label) + '</div><div class="paper-sub">' + esc(adviser) + "</div></div>";
+      const meta = '<div class="paper-meta">Room ' + esc(room.replace(/^Room\s*/i, "")) + (generated && generated.gradeStart ? " · Class starts " + esc(generated.gradeStart) : "") + "</div>";
+
+      if (!generated) return '<div class="paper">' + head + meta + '<div class="paper-empty">Select a section to preview its class schedule.</div></div>';
+      if (generated.error) return '<div class="paper">' + head + meta + '<div class="paper-empty error">' + esc(generated.error) + "</div></div>";
+
+      const bell = generated.bellSchedule || state.bell || [];
+      const maps = schedMaps(generated);
+      const timeLabel = row => (row.period ? "P" + row.period + " · " : "") + row.start + " – " + row.end;
+
+      const fridayBell = generated.fridayBellSchedule || bell;
+      const coreRows = bell.map(row => row.break
+        ? '<tr class="break"><td class="time">' + esc(timeLabel(row)) + '</td><td colspan="4">' + esc(row.label || "Break") + "</td></tr>"
+        : "<tr><td class=\"time\">" + esc(timeLabel(row)) + "</td>" + TT_DAYS.map(day => paperCell(maps.core[day + ":" + row.period], row.openTime)).join("") + "</tr>"
+      ).join("");
+      const fridayRows = fridayBell.map(row => row.break
+        ? '<tr class="break"><td class="time">' + esc(timeLabel(row)) + '</td><td>' + esc(row.label || "Break") + "</td></tr>"
+        : '<tr><td class="time">' + esc(timeLabel(row)) + "</td>" + paperCell(maps.friday[row.period], row.openTime) + "</tr>"
+      ).join("");
+
+      return '<div class="paper">' + head + meta +
+        '<div class="paper-band">Monday–Thursday Schedule</div>' +
+        '<div class="paper-wrap"><table><thead><tr><th>Time</th>' + TT_DAYS.map(day => "<th>" + day + "</th>").join("") + "</tr></thead><tbody>" + coreRows + "</tbody></table></div>" +
+        '<div class="paper-band" style="margin-top:10px">Friday Schedule</div>' +
+        '<div class="paper-wrap"><table><thead><tr><th>Time</th><th>Friday</th></tr></thead><tbody>' + fridayRows + "</tbody></table></div>" +
+        "</div>";
+    }
+
+    /* ---------- views ---------- */
+
+    const VIEW_META = {
+      dashboard: ["Dashboard", "Overview of teaching loads and today's bell schedule"],
+      years: ["School Year & Terms", "Active school year, terms and generation target"],
+      teachers: ["Teachers & Loads", "Faculty roster, specializations and weekly teaching loads"],
+      areas: ["Specializations & Learning Areas", "Offered learning areas aligned with the DepEd MATATAG curriculum"],
+      subjects: ["Subjects", "Subject catalog with weekly meeting configuration"],
+      sections: ["Sections", "Class sections, advisers, rooms and shifts"],
+      classroom: ["Classroom Schedule", "Generated class program for the selected section"],
+      conflicts: ["Schedule Conflicts", "Policy validation across the active term"],
+      reports: ["Reports", "Faculty, sections, subjects and timetable exports"],
+      admin: ["Admin Settings", "School identity, shifting and per-grade bell configuration"],
+      database: ["Database", "Import, back up and inspect the workspace database"]
+    };
+
+    function render() {
+      const meta = VIEW_META[state.view] || VIEW_META.dashboard;
+      document.getElementById("pageTitle").textContent = meta[0];
+      document.getElementById("pageSub").textContent = meta[1];
+      document.querySelectorAll("#nav button").forEach(btn => btn.classList.toggle("active", btn.dataset.view === state.view));
+      document.getElementById("yearChip").textContent = state.schoolYear;
+      document.getElementById("termChip").textContent = termLabel(state.term);
+      document.getElementById("earliestChip").textContent = (state.summary && state.summary.earliestClass) || "7:00 AM";
+
+      const renderers = {
+        dashboard: renderDashboard, years: renderYears, teachers: renderTeachers, areas: renderAreas,
+        subjects: renderSubjects, sections: renderSections, classroom: renderClassroom,
+        conflicts: renderConflicts, reports: renderReports, admin: renderAdmin, database: renderDatabase
+      };
+      document.getElementById("view").innerHTML = (renderers[state.view] || renderDashboard)();
+      bindView();
+    }
+
+    function modeBanner() {
+      if (state.mode === "online" || state.mode === "checking") return "";
+      if (state.mode === "empty") {
+        return '<div class="banner warn"><strong>No database loaded.</strong>&nbsp;Every page fills from the uploaded ATLAS database. Import one in Admin Settings to populate teachers, subjects, sections and schedules.' +
+          (state.view === "admin" || state.view === "database" ? "" : ' <button class="btn btn-ghost btn-small" data-quick="admin">Open Admin Settings</button>') + "</div>";
+      }
+      return '<div class="banner err"><strong>API unreachable.</strong>&nbsp;Start the Worker or deploy to Sites so the workspace can read its database.</div>';
+    }
+
+    function summary() {
+      const s = state.summary || {};
+      return {
+        faculty: s.faculty != null ? s.faculty : state.teachers.length,
+        sections: s.sections != null ? s.sections : state.sections.length,
+        areas: s.learningAreas != null ? s.learningAreas : state.areas.length,
+        hours: s.weeklyTeachingHours != null ? s.weeklyTeachingHours : 0
+      };
+    }
+
+    const QUICK_ACTIONS = [
+      { label: "Create Schedule", icon: "➕", view: "classroom", action: "generate-class" },
+      { label: "Manage School Year", icon: "📅", view: "years" },
+      { label: "Add Teacher", icon: "👩‍🏫", view: "teachers", form: "teacher" },
+      { label: "Add Section", icon: "👥", view: "sections", form: "section" },
+      { label: "Learning Areas", icon: "🧭", view: "areas" },
+      { label: "Manage Subjects", icon: "📚", view: "subjects" },
+      { label: "Teaching Loads", icon: "🧮", view: "teachers" },
+      { label: "Bell Schedule", icon: "⏰", view: "admin" },
+      { label: "Validate Schedule", icon: "✓", view: "conflicts", action: "validate" },
+      { label: "View Classroom Schedule", icon: "🖥", view: "classroom" },
+      { label: "View Reports", icon: "📊", view: "reports" },
+      { label: "Admin Settings", icon: "⚙", view: "admin" }
+    ];
+
+    function renderDashboard() {
+      const s = summary();
+      const section = currentSection();
+      return modeBanner() +
+        '<div class="grid g4" style="margin-bottom:16px">' +
+          '<div class="kpi"><div class="label">Faculty Members</div><div class="value">' + s.faculty + '</div><div class="note">Across Grade 7 to Grade 12</div></div>' +
+          '<div class="kpi"><div class="label">Active Sections</div><div class="value">' + s.sections + '</div><div class="note">6 grade levels (JHS &amp; SHS)</div></div>' +
+          '<div class="kpi"><div class="label">Distinct Learning Areas Offered</div><div class="value">' + s.areas + '</div><div class="note">Aligned with the DepEd MATATAG Curriculum</div></div>' +
+          '<div class="kpi"><div class="label">Total Weekly Teaching Hours</div><div class="value">' + s.hours.toLocaleString() + '</div><div class="note">Sum of all faculty teaching loads</div></div>' +
+        "</div>" +
+        '<div class="card">' +
+          '<div class="card-head"><div><h2>Quick Actions</h2><div class="hint">Jump straight to common tasks. Only actions you\'re authorized for are shown.</div></div></div>' +
+          '<div class="quick-grid">' + QUICK_ACTIONS.map(action =>
+            '<button class="quick" data-quick="' + esc(action.view) + '"' + (action.form ? ' data-form="' + esc(action.form) + '"' : "") + (action.action ? ' data-run="' + esc(action.action) + '"' : "") + ">" +
+              '<span class="qi">' + action.icon + '</span><span class="ql">' + esc(action.label) + "</span></button>").join("") +
+          "</div>" +
+        "</div>" +
+        '<div class="card">' +
+          '<div class="card-head">' +
+            '<div><h2>Weekly Timetable Preview</h2><div class="hint">Preview the selected section\'s Monday–Thursday and Friday schedules separately. Generate a schedule to assign teachers; use View Classroom Schedule for editing and printing.</div></div>' +
+            '<div class="field" style="min-width:230px;margin:0"><label for="previewSection">Section</label><select class="input" id="previewSection">' +
+              state.sections.map(item => '<option value="' + esc(item.id) + '"' + (section && item.id === section.id ? " selected" : "") + ">" + esc(sectionLine(item)) + "</option>").join("") +
+            "</select></div>" +
+          "</div>" +
+          paperSchedule(state.generated, section) +
+        "</div>";
+    }
+
+    function renderYears() {
+      const activeYear = state.years.find(y => y.active) || state.years[0];
+      if (!activeYear) {
+        return '<div class="card"><div class="card-head"><div><h2>School Year &amp; Terms</h2><div class="hint">The school year and term come from the imported database.</div></div></div>' +
+          '<div class="empty">No school year loaded. Import a database in Admin Settings, or add a school year below.</div>' +
+          '<div class="form-panel"><div class="inline"><div class="field"><label for="newYear">Add school year</label><input class="input" id="newYear" placeholder="2027–2028"></div><button class="btn btn-primary" data-action="add-year">Add year</button></div></div></div>';
+      }
+      return '<div class="card">' +
+        '<div class="card-head"><div><h2>Active School Year</h2><div class="hint">The active term is used for validation and schedule generation.</div></div><span class="chip">' + esc(activeYear.year) + "</span></div>" +
+        '<div class="grid g4">' + activeYear.terms.map(term =>
+          '<div class="card" style="margin:0;box-shadow:none"><div class="card-head" style="margin-bottom:8px"><h2 style="font-size:12.5px">' + esc(termLabel(term.key)) + "</h2>" +
+          (term.key === state.term ? '<span class="chip">Active</span>' : '<button class="btn btn-ghost btn-small" data-term="' + esc(term.key) + '">Set active</button>') + "</div>" +
+          '<div class="tiny muted">Start: ' + esc(term.start) + "<br>End: " + esc(term.end) + "</div></div>").join("") + "</div>" +
+        "</div>" +
+        '<div class="card"><div class="card-head"><div><h2>School Years</h2><div class="hint">Shared workspace history.</div></div></div>' +
+        '<div class="table-wrap"><table><thead><tr><th>School Year</th><th>Terms</th><th>Status</th><th></th></tr></thead><tbody>' +
+        state.years.map(year => "<tr><td>" + esc(year.year) + "</td><td>" + year.terms.length + " terms</td><td>" +
+          (year.active ? '<span class="chip">Active</span>' : '<span class="chip neutral">Archived</span>') + "</td><td style=\"text-align:right\">" +
+          (year.active ? "" : '<button class="btn btn-ghost btn-small" data-year="' + esc(year.year) + '">Set active</button>') + "</td></tr>").join("") +
+        "</tbody></table></div>" +
+        '<div class="form-panel"><div class="inline"><div class="field"><label for="newYear">Add school year</label><input class="input" id="newYear" placeholder="2027–2028"></div><button class="btn btn-primary" data-action="add-year">Add year</button></div></div>' +
+        "</div>";
+    }
+
+    function teacherFiltered() {
+      return state.teachers.filter(teacher => {
+        if (state.teacherLevel !== "all" && !String(teacher.department || "").includes(state.teacherLevel === "JHS" ? "Junior" : "Senior")) return false;
+        if (!state.teacherQuery) return true;
+        const q = state.teacherQuery.toLowerCase();
+        return ((teacher.name || "") + " " + (teacher.learningArea || "")).toLowerCase().includes(q);
+      });
+    }
+
+    function teacherMatchesGrade(teacher, grade) {
+      return (teacher.gradeLevels || []).map(Number).includes(Number(grade));
+    }
+
+    function teacherFiltered() {
+      return state.teachers.filter(teacher => {
+        if (state.teacherGrade !== "all" && !teacherMatchesGrade(teacher, state.teacherGrade)) return false;
+        if (!state.teacherQuery) return true;
+        const q = state.teacherQuery.toLowerCase();
+        return ((teacher.name || "") + " " + (teacher.learningArea || "")).toLowerCase().includes(q);
+      });
+    }
+
+    function teacherForm(editing) {
+      const teacher = editing || { name: "", learningArea: "", weeklyHours: 18, gradeLevels: [7, 8] };
+      return '<div class="form-panel"><div class="grid g3">' +
+        '<div class="field"><label for="tName">Full name</label><input class="input" id="tName" value="' + esc(teacher.name) + '" placeholder="Juan Dela Cruz"></div>' +
+        '<div class="field"><label for="tArea">Learning area</label><select class="input" id="tArea">' +
+          state.areas.map(area => '<option' + (area.name === teacher.learningArea ? " selected" : "") + ">" + esc(area.name) + "</option>").join("") +
+        '</select></div>' +
+        '<div class="field"><label for="tHours">Weekly hours</label><input class="input" id="tHours" type="number" min="1" max="40" value="' + esc(teacher.weeklyHours || 18) + '"></div>' +
+      '</div><div class="field"><label>Grade levels taught</label><div style="display:flex;gap:10px;flex-wrap:wrap">' +
+        GRADES.map(grade => '<label class="small" style="display:flex;align-items:center;gap:5px"><input type="checkbox" class="tGrade" value="' + grade + '"' +
+          ((teacher.gradeLevels || []).map(Number).includes(grade) ? " checked" : "") + "> Grade " + grade + "</label>").join("") +
+      '</div></div><div style="display:flex;gap:8px"><button class="btn btn-primary" data-action="save-teacher">' + (editing ? "Save changes" : "Save teacher") + '</button>' +
+      '<button class="btn btn-ghost" data-action="close-form">Cancel</button></div></div>';
+    }
+
+    function renderTeachers() {
+      const rows = teacherFiltered();
+      const editing = state.editTeacherId ? state.teachers.find(teacher => teacher.id === state.editTeacherId) : null;
+      const assignments = state.assignments.map(item => ({
+        item: item,
+        section: state.sections.find(section => section.id === item.sectionId),
+        subject: state.subjects.find(subject => subject.id === item.subjectId),
+        teacher: state.teachers.find(teacher => teacher.id === item.teacherId)
+      })).filter(entry => entry.section && entry.subject && entry.teacher);
+
+      const gradeOptions = ['all'].concat(GRADES).map(value =>
+        '<option value="' + value + '"' + (String(state.teacherGrade) === String(value) ? " selected" : "") + ">" +
+        (value === "all" ? "ALL" : "Grade " + value) + "</option>").join("");
+
+      const assignSection = state.sections.find(section => section.id === state.assignSectionId) || state.sections[0] || null;
+      const assignSubjects = assignSection
+        ? state.subjects.filter(subject => Number(subject.gradeLevel) === Number(assignSection.grade))
+        : state.subjects;
+
+      return modeBanner() + '<div class="card">' +
+        '<div class="card-head"><div><h2>Faculty Roster</h2><div class="hint">' + state.teachers.length + ' faculty members · ' + summary().hours.toLocaleString() + ' total weekly hours</div></div>' +
+        '<div class="toolbar"><input class="input" id="teacherSearch" placeholder="Search name or area" value="' + esc(state.teacherQuery) + '" style="width:180px">' +
+        '<select class="input" id="teacherGrade" style="width:auto" title="Filter by grade level">' + gradeOptions + '</select>' +
+        '<button class="btn btn-primary" data-action="toggle-teacher-form">Add Teacher</button></div></div>' +
+        (state.openForm === "teacher" ? teacherForm(editing) : "") +
+        '<div class="table-wrap"><table><thead><tr><th>Name</th><th>Learning Area</th><th>Grade Levels</th><th>Weekly Load</th><th></th></tr></thead><tbody>' +
+        (rows.map(teacher => "<tr><td><strong>" + esc(teacher.name) + "</strong></td><td>" + esc(teacher.learningArea) +
+          "</td><td>" + esc((teacher.gradeLevels || []).map(grade => "Grade " + grade).join(", ")) + "</td><td>" + esc(teacher.weeklyHours) + " h</td>" +
+          '<td style="text-align:right;white-space:nowrap"><button class="btn btn-ghost btn-small" data-edit-teacher="' + esc(teacher.id) + '">Edit</button> ' +
+          '<button class="btn btn-danger btn-small" data-del-teacher="' + esc(teacher.id) + '">Remove</button></td></tr>').join("") ||
+          '<tr><td colspan="5" class="empty">No faculty records for this grade.</td></tr>') +
+        "</tbody></table></div><div class=\"table-note\"><span>Showing " + rows.length + " of " + state.teachers.length + " faculty</span><span>Weekly loads feed the dashboard KPI</span></div></div>" +
+
+        '<div class="card"><div class="card-head"><div><h2>Teaching Assignments</h2><div class="hint">One teacher per subject per section. The classroom schedule follows these assignments before falling back to learning-area matching.</div></div></div>' +
+        '<div class="grid g4">' +
+          '<div class="field"><label for="assignSection">Section</label><select class="input" id="assignSection">' +
+            GRADES.map(grade => {
+              const list = state.sections.filter(section => Number(section.grade) === grade);
+              if (!list.length) return "";
+              return '<optgroup label="Grade ' + grade + '">' + list.map(section =>
+                '<option value="' + esc(section.id) + '"' + (assignSection && section.id === assignSection.id ? " selected" : "") + ">" +
+                esc(section.name) + "</option>").join("") + "</optgroup>";
+            }).join("") +
+          '</select></div>' +
+          '<div class="field"><label for="assignSubject">Subject</label><select class="input" id="assignSubject">' +
+            assignSubjects.map(subject => '<option value="' + esc(subject.id) + '"' + (state.assignSubjectId === subject.id ? " selected" : "") + ">" +
+              esc(subject.code) + " — " + esc(subject.name) + "</option>").join("") +
+          '</select></div>' +
+          '<div class="field"><label for="assignTeacher">Teacher</label><select class="input" id="assignTeacher">' +
+            state.teachers.map(teacher => '<option value="' + esc(teacher.id) + '"' + (state.assignTeacherId === teacher.id ? " selected" : "") + ">" +
+              esc(teacher.name) + " · " + esc(teacher.learningArea) + "</option>").join("") +
+          '</select></div>' +
+          '<div class="field"><label>&nbsp;</label><button class="btn btn-primary" data-action="add-assignment">Assign teacher</button></div>' +
+        '</div>' +
+        (assignments.length ? '<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Section</th><th>Grade</th><th>Subject</th><th>Teacher</th><th></th></tr></thead><tbody>' +
+          assignments.map(entry => "<tr><td>" + esc(entry.section.name) + "</td><td>" + esc(entry.section.grade) + "</td><td>" + esc(entry.subject.code) +
+            "</td><td>" + esc(entry.teacher.name) + '</td><td style="text-align:right"><button class="btn btn-danger btn-small" data-del-assignment="' +
+            esc(entry.item.sectionId) + '|' + esc(entry.item.subjectId) + '">Remove</button></td></tr>').join("") +
+          "</tbody></table></div>"
+          : '<div class="tiny muted" style="margin-top:10px">No explicit assignments yet. The scheduler matches teachers by learning area and grade level.</div>') +
+        "</div>";
+    }
+
+    function renderAreas() {
+      const groups = ["JHS", "SHS"].map(level => {
+        const areas = state.areas.filter(area => area.level === level);
+        return '<div class="card"><div class="card-head"><div><h2>' + (level === "JHS" ? "Junior High School" : "Senior High School") + "</h2><div class=\"hint\">" + areas.length + " learning areas</div></div></div>" +
+          '<div style="display:flex;flex-wrap:wrap;gap:6px">' + areas.map(area => {
+            const count = state.teachers.filter(teacher => teacher.learningArea === area.name).length;
+            return '<span class="chip ' + (count ? "" : "neutral") + '">' + esc(area.name) + (count ? " · " + count : "") + "</span>";
+          }).join("") + "</div></div>";
+      }).join("");
+      return modeBanner() + '<div class="grid g2">' + groups + "</div>" +
+        '<div class="card"><div class="card-head"><div><h2>Specializations</h2><div class="hint">Faculty assigned per learning area.</div></div></div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Learning Area</th><th>Level</th><th>Teachers</th><th>Weekly Hours</th></tr></thead><tbody>' +
+        state.areas.map(area => {
+          const assigned = state.teachers.filter(teacher => teacher.learningArea === area.name);
+          return "<tr><td>" + esc(area.name) + "</td><td>" + esc(area.level) + "</td><td>" + assigned.length + "</td><td>" + assigned.reduce((total, teacher) => total + (Number(teacher.weeklyHours) || 0), 0) + " h</td></tr>";
+        }).join("") + "</tbody></table></div></div>";
+    }
+
+    function scopedSubjects() {
+      return state.subjects.filter(subject => {
+        if (state.level !== "all" && subject.schoolLevel !== state.level) return false;
+        if (!state.query) return true;
+        const q = state.query.toLowerCase();
+        return ((subject.code || "") + " " + (subject.name || "")).toLowerCase().includes(q);
+      });
+    }
+
+    function subjectRow(subject) {
+      return "<tr><td><span class=\"code\">" + esc(subject.code) + "</span></td><td>" + esc(subject.name) + (subject.isHGP ? ' <span class="chip info">HGP</span>' : "") +
+        "</td><td>" + esc(termLabel(subject.term)) + "</td><td>" + esc(subject.weeklyMeetings) +
+        "</td><td>" + (subject.isFridayOnly ? '<span class="chip warning">Friday</span>' : '<span class="chip">Mon–Thu</span>') +
+        '</td><td style="text-align:right"><button class="btn btn-danger btn-small" data-del-subject="' + esc(subject.id) + '">Delete</button></td></tr>';
+    }
+
+    function renderSubjects() {
+      const rows = scopedSubjects();
+      const groups = GRADES
+        .map(grade => ({ grade: grade, list: rows.filter(subject => Number(subject.gradeLevel) === grade) }))
+        .filter(group => group.list.length);
+
+      return modeBanner() + '<div class="card">' +
+        '<div class="card-head"><div><h2>Subject Catalog</h2><div class="hint">Subjects are grouped by grade level · ' + rows.length + ' shown</div></div>' +
+        '<div class="toolbar"><select class="input" id="levelFilter" style="width:auto"><option value="all">All levels</option><option value="JHS"' + (state.level === "JHS" ? " selected" : "") + '>JHS</option><option value="SHS"' + (state.level === "SHS" ? " selected" : "") + '>SHS</option></select>' +
+        '<input class="input" id="subjectSearch" placeholder="Search code or name" value="' + esc(state.query) + '" style="width:180px">' +
+        '<button class="btn btn-primary" data-action="toggle-subject-form">Add subject</button></div></div>' +
+        (state.openForm === "subject" ? '<div class="form-panel"><div class="grid g3">' +
+          '<div class="field"><label for="nsCode">Code</label><input class="input" id="nsCode" placeholder="ENG9"></div>' +
+          '<div class="field"><label for="nsName">Name</label><input class="input" id="nsName" placeholder="English 9"></div>' +
+          '<div class="field"><label for="nsLevel">School level</label><select class="input" id="nsLevel"><option>JHS</option><option>SHS</option></select></div>' +
+          '<div class="field"><label for="nsGrade">Grade</label><select class="input" id="nsGrade">' + GRADES.map(grade => "<option>" + grade + "</option>").join("") + "</select></div>" +
+          '<div class="field"><label for="nsMeetings">Meetings / week</label><input class="input" id="nsMeetings" type="number" min="1" max="12" value="4"></div>' +
+          '<div class="field"><label for="nsTerm">Term</label><select class="input" id="nsTerm">' + TERMS.map(term => '<option value="' + term + '"' + (state.term === term ? " selected" : "") + ">" + termLabel(term) + "</option>").join("") + "</select></div>" +
+          '</div><div class="inline"><label class="small muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="nsFriday"> Friday-only</label>' +
+          '<label class="small muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="nsHgp"> HGP</label>' +
+          '<button class="btn btn-primary" data-action="create-subject" style="margin-left:auto">Create subject</button><button class="btn btn-ghost" data-action="close-form">Cancel</button></div></div>' : "") +
+        "</div>" +
+        (groups.length ? groups.map(group =>
+          '<div class="card"><div class="card-head"><div><h2>Grade ' + group.grade + '</h2><div class="hint">' +
+            (group.grade >= 11 ? "Senior High School" : "Junior High School") + " · " + group.list.length + " subject" + (group.list.length === 1 ? "" : "s") +
+          '</div></div></div><div class="table-wrap"><table><thead><tr><th>Code</th><th>Subject</th><th>Term</th><th>Meetings</th><th>Pattern</th><th></th></tr></thead><tbody>' +
+          group.list.map(subjectRow).join("") + "</tbody></table></div></div>").join("")
+          : '<div class="card"><div class="empty">No subjects match this filter.</div></div>');
+    }
+
+    function renderSections() {
+      const grade = Number(state.sectionGrade) || 7;
+      const rows = state.sections.filter(section => Number(section.grade) === grade);
+      const gradeSelect = GRADES.map(value => {
+        const count = state.sections.filter(section => Number(section.grade) === value).length;
+        return '<option value="' + value + '"' + (value === grade ? " selected" : "") + ">Grade " + value + " · " + count + " section" + (count === 1 ? "" : "s") + "</option>";
+      }).join("");
+
+      return modeBanner() + '<div class="card">' +
+        '<div class="card-head"><div><h2>Class Sections</h2><div class="hint">Pick a grade level to view its sections.</div></div>' +
+        '<div class="toolbar"><select class="input" id="sectionGrade" style="width:auto">' + gradeSelect + '</select>' +
+        '<button class="btn btn-primary" data-action="toggle-section-form">Add Section</button></div></div>' +
+        (state.openForm === "section" ? '<div class="form-panel"><div class="grid g3">' +
+          '<div class="field"><label for="secName">Section name</label><input class="input" id="secName" placeholder="Sampaguita"></div>' +
+          '<div class="field"><label for="secGrade">Grade</label><select class="input" id="secGrade">' + GRADES.map(value => "<option" + (value === grade ? " selected" : "") + ">" + value + "</option>").join("") + "</select></div>" +
+          '<div class="field"><label for="secAdviser">Adviser</label><select class="input" id="secAdviser">' + state.teachers.map(teacher => '<option value="' + esc(teacher.id) + '">' + esc(teacher.name) + "</option>").join("") + "</select></div>" +
+          '<div class="field"><label for="secRoom">Room</label><input class="input" id="secRoom" placeholder="Room 7-H"></div>' +
+          '<div class="field"><label for="secShift">Shift</label><select class="input" id="secShift"><option>Morning</option><option>Afternoon</option></select></div>' +
+          '</div><div style="display:flex;gap:8px"><button class="btn btn-primary" data-action="add-section">Save section</button><button class="btn btn-ghost" data-action="close-form">Cancel</button></div></div>' : "") +
+        '<div class="table-wrap"><table><thead><tr><th>Section</th><th>Grade</th><th>Level</th><th>Adviser</th><th>Room</th><th>Shift</th><th>Strand</th><th></th></tr></thead><tbody>' +
+        (rows.map(section => "<tr><td><strong>" + esc(section.name) + "</strong></td><td>" + esc(section.grade) + "</td><td>" + esc(section.schoolLevel) +
+          "</td><td>" + esc(section.adviserName) + "</td><td>" + esc(section.room) + "</td><td>" + esc(section.shift) + "</td><td>" + esc(section.strand || "—") +
+          '</td><td style="text-align:right"><button class="btn btn-danger btn-small" data-del-section="' + esc(section.id) + '">Delete</button></td></tr>').join("") ||
+          '<tr><td colspan="8" class="empty">No sections for Grade ' + grade + ".</td></tr>") +
+        '</tbody></table></div><div class="table-note"><span>Grade ' + grade + " · " + rows.length + ' sections</span><span>Selected grade controls this list</span></div></div>';
+    }
+
+    function renderClassroom() {
+      const section = currentSection();
+      const counts = state.generated && state.generated.counts;
+      return modeBanner() + '<div class="card print-target">' +
+        '<div class="card-head"><div><h2>Classroom Schedule</h2><div class="hint">' + (section ? esc(sectionLine(section)) + " · Adviser " + esc(section.adviserName) : "No section selected") + "</div></div>" +
+        '<div class="toolbar"><div class="field" style="min-width:220px;margin:0"><label for="classSection">Section</label><select class="input" id="classSection">' +
+          state.sections.map(item => '<option value="' + esc(item.id) + '"' + (section && item.id === section.id ? " selected" : "") + ">" + esc(sectionLine(item)) + "</option>").join("") +
+        '</select></div><button class="btn btn-primary" data-action="generate">Generate</button><button class="btn btn-ghost" data-action="print">Print</button></div></div>' +
+        paperSchedule(state.generated, section) +
+        (counts ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px"><span class="chip neutral">' + esc(counts.placed) + ' placements</span><span class="chip neutral">' + esc(counts.subjects) + ' subjects</span><span class="chip neutral">' + esc(termLabel(state.generatedTerm || state.term)) + '</span><span class="chip info">Generated for Grade ' + esc(section ? section.grade : "") + "</span></div>" : "") +
+        "</div>";
+    }
+
+    function renderConflicts() {
+      const v = state.validation;
+      const names = ["Meetings", "Mon–Thu", "Split", "Friday", "HGP", "JHS CRUD", "SHS term"];
+      return modeBanner() + '<div class="card">' +
+        '<div class="card-head"><div><h2>Seven-Policy Validation</h2><div class="hint">Checks the active term ' + esc(termLabel(state.term)) + " against all ATLAS policies.</div></div>" +
+        '<button class="btn btn-primary" data-action="validate">Validate Schedule</button></div>' +
+        (v ? '<div class="grid g4" style="margin-bottom:14px">' +
+          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Errors</div><div class="value" style="font-size:22px;color:var(--error)">' + esc(v.errors || 0) + "</div></div>" +
+          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Warnings</div><div class="value" style="font-size:22px;color:var(--warn)">' + esc(v.warnings || 0) + "</div></div>" +
+          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Info</div><div class="value" style="font-size:22px;color:var(--info)">' + esc(v.info || 0) + "</div></div>" +
+          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Conflicts</div><div class="value" style="font-size:22px">' + esc(v.totalConflicts || 0) + "</div></div></div>" +
+          '<div class="badge-row" style="margin-bottom:14px">' + names.map((name, index) => {
+            const ok = v.policyCompliance ? v.policyCompliance["policy" + (index + 1)] !== false : true;
+            return '<div class="badge ' + (ok ? "ok" : "bad") + '"><div class="n">Policy ' + (index + 1) + '</div><div class="s">' + (ok ? "Valid" : "Invalid") + '</div><div class="tiny muted">' + name + "</div></div>";
+          }).join("") + "</div>" +
+          ((v.conflictDetails || []).map(conflict => '<div class="conflict ' + String(conflict.severity || "info").toLowerCase() + '"><div class="desc">' + esc(conflict.description) + "</div>" +
+            (conflict.suggestedSolution ? '<div class="fix">Suggestion: ' + esc(conflict.suggestedSolution) + "</div>" : "") + "</div>").join("") ||
+            '<div class="empty">No policy conflicts for ' + esc(termLabel(state.term)) + ".</div>")
+          : '<div class="empty">Run validation to check all seven policies.</div>') +
+        "</div>";
+    }
+
+    function renderReports() {
+      const s = summary();
+      const byGrade = GRADES.map(grade => ({ grade: grade, count: state.sections.filter(section => Number(section.grade) === grade).length }));
+      return '<div class="card"><div class="card-head"><div><h2>Reports</h2><div class="hint">Exports use the current workspace data.</div></div></div>' +
+        '<div class="grid g4" style="margin-bottom:14px">' +
+          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Faculty</div><div class="value" style="font-size:22px">' + s.faculty + "</div></div>" +
+          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Sections</div><div class="value" style="font-size:22px">' + s.sections + "</div></div>" +
+          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Subjects</div><div class="value" style="font-size:22px">' + state.subjects.length + "</div></div>" +
+          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Learning Areas</div><div class="value" style="font-size:22px">' + s.areas + "</div></div>" +
+        '</div><div class="inline" style="gap:8px"><button class="btn btn-ghost" data-action="csv-faculty">Export Faculty CSV</button>' +
+        '<button class="btn btn-ghost" data-action="csv-sections">Export Sections CSV</button>' +
+        '<button class="btn btn-ghost" data-action="csv-subjects">Export Subjects CSV</button>' +
+        '<button class="btn btn-ghost" data-action="csv-schedule">Export Timetable CSV</button></div></div>' +
+        '<div class="grid g2"><div class="card"><div class="card-head"><h2>Sections per Grade</h2></div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Grade</th><th>Level</th><th>Sections</th></tr></thead><tbody>' +
+        byGrade.map(row => "<tr><td>Grade " + row.grade + "</td><td>" + (row.grade >= 11 ? "SHS" : "JHS") + "</td><td>" + row.count + "</td></tr>").join("") +
+        "</tbody></table></div></div>" +
+        '<div class="card"><div class="card-head"><h2>Faculty Load Summary</h2></div>' +
+        '<div class="table-wrap"><table><thead><tr><th>Department</th><th>Teachers</th><th>Weekly Hours</th></tr></thead><tbody>' +
+        ["Junior High School", "Senior High School"].map(department => {
+          const list = state.teachers.filter(teacher => teacher.department === department);
+          return "<tr><td>" + department + "</td><td>" + list.length + "</td><td>" + list.reduce((total, teacher) => total + (Number(teacher.weeklyHours) || 0), 0) + " h</td></tr>";
+        }).join("") + "</tbody></table></div></div></div>";
+    }
+
+    function renderImportCard() {
+      const draft = state.imported;
+      const dataset = state.dataset;
+      const loaded = dataset && !dataset.isEmpty;
+      const meta = loaded
+        ? esc((dataset.counts.subjects || 0) + " subjects · " + (dataset.counts.teachers || 0) + " teachers · " + (dataset.counts.sections || 0) + " sections · " + (dataset.counts.learningAreas || 0) + " learning areas") + (dataset.importedAt ? " · imported " + esc(new Date(dataset.importedAt).toLocaleString()) : "")
+        : "No database imported";
+      return '<div class="card">' +
+        '<div class="card-head"><div><h2>Database</h2><div class="hint">Upload an ATLAS export (.sqlite, .db or .json). One import replaces the subjects, teachers, learning areas, sections, teaching assignments and grade start times used by every page.</div></div>' +
+        '<span class="chip ' + (loaded ? "" : "neutral") + '">' + (loaded ? esc(dataset.fileName || "loaded") : "empty") + "</span></div>" +
+        '<div class="tiny muted">' + meta + "</div>" +
+        '<div class="inline" style="margin-top:10px"><input class="input" id="importFile" type="file" accept=".sqlite,.db,.json" style="flex:1"><button class="btn btn-ghost btn-small" data-action="import-file">Parse</button></div>' +
+        (draft.error ? '<div class="banner err" style="margin-top:10px">' + esc(draft.error) + "</div>" : "") +
+        (draft.counts ? '<div class="tiny muted" style="margin-top:10px">Ready to import <strong>' + esc(draft.fileName || "export") + "</strong></div>" +
+          '<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Collection</th><th>Records</th></tr></thead><tbody>' + importCountRows(draft.counts) + "</tbody></table></div>" +
+          '<div class="inline" style="margin-top:10px"><button class="btn btn-primary" data-action="import-database"' + (draft.importing ? " disabled" : "") + ">" + (draft.importing ? "Importing…" : "Import database") + '</button><button class="btn btn-ghost btn-small" data-action="clear-import">Cancel</button></div>' : "") +
+        '<div class="tiny muted" style="margin-top:10px">The workspace starts empty. Sections are read from the export, or from its classrooms when the export has no sections table.</div>' +
+        "</div>";
+    }
+
+    /* ---------- admin settings ---------- */
+
+    function defaultFridayProgramsClient() {
+      const regular = { start: "07:30", end: "15:00", periods: 5, periodLength: 60, breakAfter: 2, breakLength: 30, lunchAfter: 4, lunchLength: 60, afternoonAfter: 5, afternoonLength: 15 };
+      return {
+        Regular: Object.assign({}, regular),
+        RFS: Object.assign({}, regular),
+        "ESPS/STEP": { start: "07:30", end: "16:20", periods: 7, periodLength: 60, breakAfter: 2, breakLength: 30, lunchAfter: 4, lunchLength: 60, afternoonAfter: 6, afternoonLength: 20 }
+      };
+    }
+
+    function defaultAdminSettingsClient() {
+      const wholeDay = { classStart: "07:00", classEnd: "15:00", amStart: "", amEnd: "", pmStart: "", pmEnd: "", periods: 7, periodLength: 60 };
+      return {
+        schoolName: "ATLAS National High School",
+        schoolLogo: null,
+        shsShifting: { 11: true, 12: false },
+        breakGroups: [
+          { id: "group-a", name: "Group A", grades: [7, 8, 11], morning: { after: 3, duration: 20 }, lunch: { after: 5, duration: 40 }, afternoon: { after: 0, duration: 0 } },
+          { id: "group-b", name: "Group B", grades: [9, 10, 12], morning: { after: 3, duration: 20 }, lunch: { after: 5, duration: 40 }, afternoon: { after: 0, duration: 0 } }
+        ],
+        grades: {
+          7: Object.assign({}, wholeDay, { breakGroup: "group-a" }),
+          8: Object.assign({}, wholeDay, { breakGroup: "group-a" }),
+          9: Object.assign({}, wholeDay, { breakGroup: "group-b" }),
+          10: Object.assign({}, wholeDay, { breakGroup: "group-b" }),
+          11: { classStart: "06:00", classEnd: "18:00", amStart: "06:00", amEnd: "11:30", pmStart: "12:00", pmEnd: "17:30", periods: 7, periodLength: 60, breakGroup: "group-a" },
+          12: Object.assign({}, wholeDay, { breakGroup: "group-b" })
+        },
+        specialOffsets: { RFS: 30, "ESPS/STEP": 30 },
+        fridayPrograms: defaultFridayProgramsClient()
+      };
+    }
+
+    function adminSettings() {
+      return state.settings || defaultAdminSettingsClient();
+    }
+
+    function timeValue(value, fallback) {
+      const text = String(value == null ? "" : value).trim();
+      const plain = text.match(/^(\d{1,2}):(\d{2})$/);
+      if (plain) return String(plain[1]).padStart(2, "0") + ":" + plain[2];
+      const match = text.toUpperCase().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/);
+      if (match) {
+        const hours = (Number(match[1]) % 12) + (/PM/.test(match[3]) ? 12 : 0);
+        return String(hours).padStart(2, "0") + ":" + match[2];
+      }
+      return fallback == null ? "" : fallback;
+    }
+
+    function adminNumber(element, fallback) {
+      if (!element) return fallback;
+      const value = Number(element.value);
+      return Number.isFinite(value) ? value : fallback;
+    }
+
+    function timeInput(value, fallback, attributes) {
+      return '<input class="input" type="time" ' + (attributes || "") + ' value="' + esc(timeValue(value, fallback)) + '">';
+    }
+
+    function numberInput(value, min, max, attributes, width) {
+      return '<input class="input" type="number" min="' + min + '" max="' + max + '" ' + (attributes || "") + ' value="' + esc(value == null ? "" : value) + '"' + (width ? ' style="max-width:' + width + 'px"' : "") + ">";
+    }
+
+    function breakGroupCard(group, index) {
+      const breaks = [["morning", "Morning break"], ["lunch", "Lunch break"], ["afternoon", "Afternoon break"]].map(entry => {
+        const key = entry[0];
+        const value = group[key] || {};
+        return '<div class="inline" style="justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid rgba(15,35,60,.12)">' +
+          '<span class="small" style="font-weight:600">' + entry[1] + "</span>" +
+          '<span class="small muted">After period ' + numberInput(value.after || 0, 0, 12, 'data-break="' + key + '-after"', 66) +
+          " For " + numberInput(value.duration || 0, 0, 180, 'data-break="' + key + '-duration"', 74) + " min</span></div>";
+      }).join("");
+      return '<div class="card" style="margin:0;box-shadow:none" data-group-card="' + esc(group.id) + '">' +
+        '<div class="card-head" style="margin-bottom:8px"><div class="field" style="margin:0"><label>Group name</label><input class="input" data-group-name value="' + esc(group.name) + '"></div>' +
+        '<button class="btn btn-danger btn-small" data-remove-group="' + esc(group.id) + '">Remove</button></div>' +
+        '<div class="tiny muted" style="text-transform:uppercase;letter-spacing:.08em">Grade levels</div>' +
+        '<div style="display:flex;gap:12px;flex-wrap:wrap;margin:6px 0 4px">' + GRADES.map(grade =>
+          '<label class="small" style="display:flex;align-items:center;gap:5px"><input type="checkbox" data-group-grade value="' + grade + '"' +
+          ((group.grades || []).map(Number).includes(grade) ? " checked" : "") + "> G" + grade + "</label>").join("") + "</div>" +
+        breaks + "</div>";
+    }
+
+    function gradeBellRow(grade) {
+      const settings = adminSettings();
+      const config = (settings.grades && settings.grades[grade]) || {};
+      const shifting = Boolean(settings.shsShifting && settings.shsShifting[grade]);
+      const groupOptions = (settings.breakGroups || []).map(group =>
+        '<option value="' + esc(group.id) + '"' + (group.id === config.breakGroup ? " selected" : "") + ">" + esc(group.name) + "</option>").join("");
+      const shiftField = key => shifting
+        ? timeInput(config[key], "", 'data-grade-field="' + key + '"')
+        : '<span class="muted">—</span>';
+      return '<tr data-grade-row="' + grade + '"><td><strong>Grade ' + grade + "</strong></td>" +
+        '<td>' + timeInput(config.classStart, "07:00", 'data-grade-field="classStart"') + "</td>" +
+        '<td>' + timeInput(config.classEnd, "15:00", 'data-grade-field="classEnd"') + "</td>" +
+        "<td>" + shiftField("amStart") + "</td><td>" + shiftField("amEnd") + "</td>" +
+        "<td>" + shiftField("pmStart") + "</td><td>" + shiftField("pmEnd") + "</td>" +
+        "<td>" + numberInput(config.periods || 7, 1, 12, 'data-grade-field="periods"', 90) + "</td>" +
+        "<td>" + numberInput(config.periodLength || 60, 20, 120, 'data-grade-field="periodLength"', 100) + "</td>" +
+        '<td><select class="input" data-grade-field="breakGroup" style="min-width:110px">' + groupOptions + "</select></td></tr>";
+    }
+
+    function fridayTable(programs) {
+      const keys = [["Regular", "Regular"], ["RFS", "RFS"], ["ESPS/STEP", "ESPS / STEP"]];
+      const columns = [["start", "Start"], ["end", "End"], ["periods", "Periods"], ["periodLength", "Period length"], ["breakAfter", "Break after"], ["breakLength", "Break length"], ["lunchAfter", "Lunch after"], ["lunchLength", "Lunch length"], ["afternoonAfter", "Afternoon break after"], ["afternoonLength", "Afternoon break length"]];
+      return '<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Program</th>' +
+        columns.map(column => "<th>" + column[1] + "</th>").join("") + "</tr></thead><tbody>" +
+        keys.map(entry => {
+          const row = programs[entry[0]] || {};
+          return '<tr data-friday-row="' + entry[0] + '"><td><strong>' + entry[1] + "</strong></td>" +
+            columns.map(column => {
+              const field = column[0];
+              if (field === "start" || field === "end") {
+                return "<td>" + timeInput(row[field], field === "start" ? "07:30" : "15:00", 'data-friday-field="' + field + '"') + "</td>";
+              }
+              return "<td>" + numberInput(row[field] == null ? 0 : row[field], 0, 180, 'data-friday-field="' + field + '"', 96) + "</td>";
+            }).join("") + "</tr>";
+        }).join("") + "</tbody></table></div>";
+    }
+
+    function renderAdmin() {
+      const settings = adminSettings();
+      const shifts = settings.shsShifting || {};
+      const offsets = settings.specialOffsets || {};
+      return modeBanner() +
+        '<div class="card"><div class="card-head"><div><h2>School Identity</h2><div class="hint">Shown on the Final Classroom Schedule view and on every printed schedule.</div></div></div>' +
+          '<div class="grid g3"><div class="field"><label for="schoolName">School name</label><div class="inline" style="gap:8px"><input class="input" id="schoolName" value="' + esc(settings.schoolName || "") + '"><button class="btn btn-primary btn-small" data-action="save-school-name">Save</button></div></div></div>' +
+          '<div class="inline" style="justify-content:space-between;margin-top:14px;gap:16px;align-items:center">' +
+            '<div><div class="small" style="font-weight:600">School logo</div><div class="tiny muted">' + (settings.schoolLogo ? "Logo uploaded." : "No logo uploaded yet.") + "</div></div>" +
+            '<div class="inline" style="gap:10px">' + (settings.schoolLogo ? '<img src="' + esc(settings.schoolLogo) + '" alt="School logo" style="height:44px;width:auto;border-radius:8px;border:1px solid rgba(15,35,60,.12)">' : "") +
+            '<label class="btn btn-ghost btn-small" style="cursor:pointer;margin:0">Upload Logo<input type="file" id="logoFile" accept="image/*" style="display:none"></label></div>' +
+          "</div></div>" +
+
+        '<div class="card"><div class="card-head"><div><h2>Senior High Shifting</h2><div class="hint">Grade 11 and Grade 12 have independent shifting controls. Each grade uses a whole-day schedule unless its own AM/PM shift is opened.</div></div></div>' +
+          [11, 12].map(grade => {
+            const open = Boolean(shifts[grade]);
+            return '<div class="inline" style="justify-content:space-between;padding:12px 0;border-top:1px solid rgba(15,35,60,.12);gap:12px;flex-wrap:wrap">' +
+              '<div class="inline" style="gap:10px"><strong>Grade ' + grade + '</strong><span class="chip ' + (open ? "" : "neutral") + '">' + (open ? "Shifting is open" : "Whole day — no shifting") + "</span></div>" +
+              '<button class="btn ' + (open ? "btn-ghost" : "btn-primary") + ' btn-small" data-shift="' + grade + '">' + (open ? "Close Grade " + grade + " shifting" : "Open shifting for Grade " + grade) + "</button></div>";
+          }).join("") + "</div>" +
+
+        '<div class="card"><div class="card-head"><div><h2>Per-Grade-Level Bell Configuration</h2><div class="hint">Group grade levels that share break times. Each group\'s breaks are placed after the selected period; class start/end times and period settings remain individual per grade. Saving applies changes to the existing schedule automatically.</div></div></div>' +
+          '<div class="inline" style="justify-content:space-between;margin-bottom:10px;gap:12px;flex-wrap:wrap"><div><h2 style="font-size:14px">Grade-level break groups</h2><div class="hint">Assign every grade to one group. A duration of 0 disables that break.</div></div><button class="btn btn-ghost btn-small" data-action="add-group">+ Add Group</button></div>' +
+          '<div class="grid g2">' + (settings.breakGroups || []).map(breakGroupCard).join("") + "</div>" +
+          '<div class="table-wrap" style="margin-top:16px"><table><thead><tr><th>Grade level</th><th>Class start</th><th>Class end</th><th>AM class start</th><th>AM class end</th><th>PM class start</th><th>PM class end</th><th>Periods / day</th><th>Period length (min)</th><th>Break group</th></tr></thead><tbody>' +
+            GRADES.map(gradeBellRow).join("") + "</tbody></table></div>" +
+          '<div style="margin-top:18px"><h2 style="font-size:14px">Special Section Bell Time Offset (Monday–Thursday)</h2><div class="hint">RFS and ESPS/STEP each have an editable offset applied to the Regular start and end times for the same grade. The default is +30 minutes; periods, period length, and break/lunch placement stay grade-specific.</div>' +
+            '<div class="table-wrap" style="margin-top:8px"><table><thead><tr><th>Special program</th><th>Start &amp; end offset (minutes)</th></tr></thead><tbody>' +
+            [["RFS", "RFS"], ["ESPS/STEP", "ESPS / STEP"]].map(entry =>
+              '<tr><td><strong>' + entry[1] + '</strong></td><td><input class="input" type="number" min="0" max="180" data-offset="' + entry[0] + '" value="' + esc(offsets[entry[0]] == null ? 30 : offsets[entry[0]]) + '" style="max-width:120px"></td></tr>').join("") +
+            "</tbody></table></div></div>" +
+          '<div style="margin-top:18px"><h2 style="font-size:14px">Friday Bell Time by Program</h2><div class="hint">Friday uses a separate editable schedule for Regular, RFS, and ESPS/STEP sections. Remaining time is Open Time for Admin-added activities such as ARAL.</div>' +
+            fridayTable(settings.fridayPrograms || {}) +
+            '<div class="inline" style="margin-top:12px"><button class="btn btn-primary" data-action="save-settings">Save &amp; Regenerate Schedules</button><button class="btn btn-ghost" data-action="reset-friday">Reset to Group Defaults</button></div>' +
+            '<div class="tiny muted" style="margin-top:8px">Breaks are inserted after the selected number of teaching periods. Set a duration to 0 to disable that break. Saving applies the new settings to existing schedules automatically.</div></div>' +
+        "</div>" +
+
+        '<div class="card"><div class="card-head"><div><h2>Application Data</h2><div class="hint">Your faculty, sections, subjects, and bell-schedule edits are saved in this workspace. Use the Database page to export a backup or restore one.</div></div></div>' +
+          '<div class="inline"><button class="btn btn-danger" data-action="erase-data">Erase All Data &amp; Reset to Empty</button>' +
+          '<button class="btn btn-ghost" data-action="open-database">Open Database Page</button>' +
+          '<button class="btn btn-primary" data-action="install-app">Install ATLAS App</button></div></div>' +
+
+        '<div class="card"><div class="card-head"><div><h2>System Help / Guided Tour</h2><div class="hint">Replay the ATLAS walkthrough at any time. It highlights the modules and controls shown when you first open the app.</div></div></div>' +
+          '<div class="inline"><button class="btn btn-primary" data-action="start-tour">Start ATLAS Guided Tour</button>' +
+          '<button class="btn btn-ghost" data-action="reset-tour">Reset Tour (Show on Next Login)</button></div></div>';
+    }
+
+    function renderDatabase() {
+      return modeBanner() + '<div class="card"><div class="card-head"><div><h2>Database Page</h2><div class="hint">Import an ATLAS export to fill every module at once, download a backup, or check which database is loaded.</div></div>' +
+        '<button class="btn btn-ghost btn-small" data-action="back-admin">Back to Admin Settings</button></div>' +
+        '<div class="inline" style="margin-top:4px"><button class="btn btn-ghost" data-action="download-backup">Download Backup</button></div></div>' +
+        renderImportCard();
+    }
+
+    function collectSettings() {
+      const settings = JSON.parse(JSON.stringify(adminSettings()));
+      const nameInput = document.getElementById("schoolName");
+      if (nameInput) settings.schoolName = nameInput.value.trim();
+      settings.schoolLogo = state.settings && state.settings.schoolLogo ? state.settings.schoolLogo : (settings.schoolLogo || null);
+
+      const groups = [];
+      document.querySelectorAll("[data-group-card]").forEach(card => {
+        const existing = (settings.breakGroups || []).find(item => item.id === card.dataset.groupCard) || {};
+        const nameInput = card.querySelector("[data-group-name]");
+        groups.push({
+          id: card.dataset.groupCard,
+          name: nameInput && nameInput.value.trim() ? nameInput.value.trim() : existing.name,
+          grades: Array.from(card.querySelectorAll("[data-group-grade]:checked")).map(input => Number(input.value)),
+          morning: { after: adminNumber(card.querySelector('[data-break="morning-after"]'), 0), duration: adminNumber(card.querySelector('[data-break="morning-duration"]'), 0) },
+          lunch: { after: adminNumber(card.querySelector('[data-break="lunch-after"]'), 0), duration: adminNumber(card.querySelector('[data-break="lunch-duration"]'), 0) },
+          afternoon: { after: adminNumber(card.querySelector('[data-break="afternoon-after"]'), 0), duration: adminNumber(card.querySelector('[data-break="afternoon-duration"]'), 0) }
+        });
+      });
+      if (groups.length) settings.breakGroups = groups;
+
+      const grades = {};
+      document.querySelectorAll("[data-grade-row]").forEach(row => {
+        const grade = Number(row.dataset.gradeRow);
+        const existing = (settings.grades || {})[grade] || {};
+        const field = name => row.querySelector('[data-grade-field="' + name + '"]');
+        const readTime = (name, fallback) => {
+          const input = field(name);
+          return input ? timeValue(input.value, fallback) : (existing[name] || fallback);
+        };
+        const select = field("breakGroup");
+        grades[grade] = {
+          classStart: readTime("classStart", "07:00"),
+          classEnd: readTime("classEnd", "15:00"),
+          amStart: readTime("amStart", ""),
+          amEnd: readTime("amEnd", ""),
+          pmStart: readTime("pmStart", ""),
+          pmEnd: readTime("pmEnd", ""),
+          periods: adminNumber(field("periods"), 7),
+          periodLength: adminNumber(field("periodLength"), 60),
+          breakGroup: (select && select.value) || (settings.breakGroups[0] || {}).id
+        };
+      });
+      if (Object.keys(grades).length) settings.grades = grades;
+
+      const offsets = {};
+      document.querySelectorAll("[data-offset]").forEach(input => { offsets[input.dataset.offset] = adminNumber(input, 0); });
+      if (Object.keys(offsets).length) settings.specialOffsets = offsets;
+
+      const programs = {};
+      document.querySelectorAll("[data-friday-row]").forEach(row => {
+        const program = Object.assign({}, (settings.fridayPrograms || {})[row.dataset.fridayRow] || {});
+        ["start", "end", "periods", "periodLength", "breakAfter", "breakLength", "lunchAfter", "lunchLength", "afternoonAfter", "afternoonLength"].forEach(field => {
+          const input = row.querySelector('[data-friday-field="' + field + '"]');
+          if (!input) return;
+          program[field] = field === "start" || field === "end"
+            ? timeValue(input.value, field === "start" ? "07:30" : "15:00")
+            : adminNumber(input, Number(program[field]) || 0);
+        });
+        programs[row.dataset.fridayRow] = program;
+      });
+      if (Object.keys(programs).length) settings.fridayPrograms = programs;
+      return settings;
+    }
+
+    async function saveSettingsObject(settings, message) {
+      try {
+        setSave("saving");
+        const result = await post("/admin/settings", { settings: settings });
+        state.settings = result.settings;
+        setSave("saved");
+        state.generated = null;
+        await loadData(true);
+        toast(message || "Admin settings saved; schedules regenerated");
+      } catch (error) {
+        setSave("failed");
+        toast("Save failed: " + error.message, "error");
+      }
+    }
+
+    function saveAdminSettings(message) {
+      return saveSettingsObject(collectSettings(), message);
+    }
+
+    async function toggleShifting(grade) {
+      const settings = adminSettings();
+      const shifting = Object.assign({}, settings.shsShifting || {});
+      shifting[grade] = !shifting[grade];
+      state.settings = Object.assign({}, settings, { shsShifting: shifting });
+      await saveSettingsObject(state.settings, "Grade " + grade + " shifting " + (shifting[grade] ? "opened" : "closed"));
+    }
+
+    async function addBreakGroup() {
+      const settings = adminSettings();
+      const groups = (settings.breakGroups || []).slice();
+      const used = groups.reduce((list, group) => list.concat((group.grades || []).map(Number)), []);
+      const id = "group-" + Date.now().toString(36);
+      groups.push({
+        id: id,
+        name: "Group " + String.fromCharCode(65 + groups.length),
+        grades: GRADES.filter(grade => used.indexOf(grade) === -1),
+        morning: { after: 3, duration: 20 },
+        lunch: { after: 5, duration: 40 },
+        afternoon: { after: 0, duration: 0 }
+      });
+      state.settings = Object.assign({}, settings, { breakGroups: groups });
+      await saveSettingsObject(state.settings, "Break group added");
+    }
+
+    async function removeBreakGroup(id) {
+      const settings = adminSettings();
+      const groups = (settings.breakGroups || []).filter(group => group.id !== id);
+      if (!groups.length) { toast("Keep at least one break group", "warn"); return; }
+      const fallback = groups[0].id;
+      const grades = {};
+      Object.keys(settings.grades || {}).forEach(key => {
+        const config = settings.grades[key];
+        grades[key] = Object.assign({}, config, { breakGroup: groups.some(group => group.id === config.breakGroup) ? config.breakGroup : fallback });
+      });
+      state.settings = Object.assign({}, settings, { breakGroups: groups, grades: grades });
+      await saveSettingsObject(state.settings, "Break group removed");
+    }
+
+    async function resetFridayDefaults() {
+      const settings = adminSettings();
+      state.settings = Object.assign({}, settings, { fridayPrograms: defaultFridayProgramsClient() });
+      await saveSettingsObject(state.settings, "Friday bells reset to group defaults");
+    }
+
+    function uploadLogo() {
+      const input = document.getElementById("logoFile");
+      const file = input && input.files && input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const settings = adminSettings();
+        state.settings = Object.assign({}, settings, { schoolLogo: String(reader.result || "") });
+        await saveSettingsObject(state.settings, "School logo saved");
+      };
+      reader.onerror = () => toast("Could not read that image", "error");
+      reader.readAsDataURL(file);
+    }
+
+    async function eraseAllData() {
+      if (!confirm("Erase all teachers, sections, subjects, assignments and admin settings, and reset to an empty workspace?")) return;
+      try {
+        await post("/admin/reset", {});
+        state.sectionId = null;
+        state.generated = null;
+        state.validation = null;
+        state.imported = { snapshot: null, fileName: "", counts: null, error: "", importing: false };
+        state.years = [];
+        state.schoolYear = "No school year";
+        state.settings = null;
+        state.dataset = null;
+        await loadData(true);
+        toast("All data erased — the workspace is empty");
+      } catch (error) {
+        toast("Reset failed: " + error.message, "error");
+      }
+    }
+
+    function openDatabasePage() {
+      state.view = "database";
+      render();
+    }
+
+    async function downloadBackup() {
+      try {
+        const payload = await api("/admin/backup");
+        const blob = new Blob([JSON.stringify(payload.snapshot, null, 2)], { type: "application/json" });
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = "atlas-backup-" + new Date().toISOString().slice(0, 10) + ".json";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 3000);
+        toast("Backup downloaded");
+      } catch (error) {
+        toast("Backup failed: " + error.message, "error");
+      }
+    }
+
+    let installPrompt = null;
+    window.addEventListener("beforeinstallprompt", event => {
+      event.preventDefault();
+      installPrompt = event;
+    });
+
+    async function installApp() {
+      if (!installPrompt) {
+        toast("Use your browser menu → Install app / Add to Home Screen", "warn");
+        return;
+      }
+      installPrompt.prompt();
+      const choice = await installPrompt.userChoice.catch(() => null);
+      installPrompt = null;
+      toast(choice && choice.outcome === "accepted" ? "Installing ATLAS…" : "Install cancelled", choice && choice.outcome === "accepted" ? "" : "warn");
+    }
+
+    function resetTour() {
+      try { localStorage.removeItem("atlas-tour-seen"); } catch (error) { /* storage unavailable */ }
+      toast("Tour reset — it will show on your next login");
+    }
+
+
+    /* ---------- binding ---------- */
+
+    function bindView() {
+      const host = document.getElementById("view");
+
+      host.querySelectorAll("[data-quick]").forEach(btn => btn.addEventListener("click", () => {
+        state.view = btn.dataset.quick;
+        state.openForm = btn.dataset.form || null;
+        state.editTeacherId = null;
+        render();
+        if (btn.dataset.run === "validate") validatePolicies();
+        if (btn.dataset.run === "generate-class") { state.view = "classroom"; render(); refreshPreview(false); }
+      }));
+      host.querySelectorAll("[data-term]").forEach(btn => btn.addEventListener("click", async () => {
+        state.term = btn.dataset.term;
+        await refreshPreview(true);
+        render();
+        toast("Active term set to " + termLabel(state.term));
+      }));
+      host.querySelectorAll("[data-year]").forEach(btn => btn.addEventListener("click", () => {
+        state.years.forEach(year => { year.active = year.year === btn.dataset.year; });
+        state.schoolYear = btn.dataset.year;
+        render();
+      }));
+
+      host.querySelectorAll("[data-shift]").forEach(btn => btn.addEventListener("click", () => toggleShifting(Number(btn.dataset.shift))));
+      host.querySelectorAll("[data-remove-group]").forEach(btn => btn.addEventListener("click", () => removeBreakGroup(btn.dataset.removeGroup)));
+      host.querySelectorAll("[data-del-subject]").forEach(btn => btn.addEventListener("click", () => deleteSubject(btn.dataset.delSubject)));
+      host.querySelectorAll("[data-del-teacher]").forEach(btn => btn.addEventListener("click", () => deleteTeacher(btn.dataset.delTeacher)));
+      host.querySelectorAll("[data-del-section]").forEach(btn => btn.addEventListener("click", () => deleteSection(btn.dataset.delSection)));
+      host.querySelectorAll("[data-del-assignment]").forEach(btn => btn.addEventListener("click", () => removeAssignment(btn.dataset.delAssignment)));
+      host.querySelectorAll("[data-save-start]").forEach(btn => btn.addEventListener("click", () => saveStartTime(Number(btn.dataset.saveStart))));
+      host.querySelectorAll("[data-edit-teacher]").forEach(btn => btn.addEventListener("click", () => {
+        state.editTeacherId = btn.dataset.editTeacher;
+        state.openForm = "teacher";
+        render();
+      }));
+
+      host.querySelectorAll("[data-action]").forEach(btn => {
+        const action = btn.dataset.action;
+        const handler = {
+          "generate": () => refreshPreview(false),
+          "print": printSchedule,
+          "validate": validatePolicies,
+          "set-meetings": setMeetings,
+          "create-subject": createSubject,
+          "save-teacher": saveTeacherFromForm,
+          "add-assignment": createAssignment,
+          "add-section": addSection,
+          "toggle-teacher-form": () => { state.openForm = state.openForm === "teacher" ? null : "teacher"; state.editTeacherId = null; render(); },
+          "toggle-section-form": () => { state.openForm = state.openForm === "section" ? null : "section"; render(); },
+          "toggle-subject-form": () => { state.openForm = state.openForm === "subject" ? null : "subject"; render(); },
+          "close-form": () => { state.openForm = null; state.editTeacherId = null; render(); },
+          "add-year": addYear,
+          "check-live": checkLive,
+          "embed-live": () => { state.live.embedded = true; render(); },
+          "import-file": parseImportFile,
+          "import-database": importDatabase,
+          "clear-import": clearImport,
+          "save-school-name": () => saveAdminSettings("School name saved"),
+          "save-settings": () => saveAdminSettings(),
+          "add-group": addBreakGroup,
+          "reset-friday": resetFridayDefaults,
+          "erase-data": eraseAllData,
+          "open-database": openDatabasePage,
+          "back-admin": () => { state.view = "admin"; render(); },
+          "install-app": installApp,
+          "start-tour": openTour,
+          "reset-tour": resetTour,
+          "download-backup": downloadBackup,
+          "csv-faculty": () => exportFaculty(),
+          "csv-sections": () => exportSections(),
+          "csv-subjects": () => exportSubjects(),
+          "csv-schedule": () => exportSchedule()
+        }[action];
+        if (handler) btn.addEventListener("click", handler);
+      });
+
+      const bindChange = (id, handler) => {
+        const element = document.getElementById(id);
+        if (element) element.addEventListener("change", handler);
+      };
+
+      bindChange("logoFile", uploadLogo);
+      bindChange("previewSection", () => { state.sectionId = formValue("previewSection"); refreshPreview(false); });
+      bindChange("classSection", () => { state.sectionId = formValue("classSection"); refreshPreview(false); });
+      bindChange("levelFilter", () => { state.level = formValue("levelFilter"); render(); });
+      bindChange("teacherGrade", () => { state.teacherGrade = formValue("teacherGrade"); render(); });
+      bindChange("sectionGrade", () => { state.sectionGrade = Number(formValue("sectionGrade")); render(); });
+      bindChange("assignSection", () => {
+        state.assignSectionId = formValue("assignSection");
+        state.assignSubjectId = null;
+        render();
+      });
+      bindChange("assignSubject", () => { state.assignSubjectId = formValue("assignSubject"); });
+      bindChange("assignTeacher", () => { state.assignTeacherId = formValue("assignTeacher"); });
+
+      const bindSearch = (id, key, store) => {
+        const element = document.getElementById(id);
+        if (!element) return;
+        element.addEventListener("input", () => {
+          state[store] = element.value;
+          const caret = element.selectionStart;
+          render();
+          const next = document.getElementById(id);
+          if (next) { next.focus(); next.setSelectionRange(caret, caret); }
+        });
+      };
+      bindSearch("subjectSearch", "query", "query");
+      bindSearch("teacherSearch", "teacherQuery", "teacherQuery");
+    }
+
+    /* ---------- actions ---------- */
+
+    async function generateForCurrent() {
+      await refreshPreview(true);
+      render();
+    }
+
+    async function validatePolicies() {
+      try {
+        state.validation = await post("/policies/validate", { subjects: state.subjects, workingTerm: state.term });
+        state.saveStatus = "saved";
+      } catch (error) {
+        toast("Validation failed: " + error.message, "error");
+        setSave("failed");
+      }
+      if (state.view !== "conflicts") state.view = "conflicts";
+      render();
+    }
+
+    async function setMeetings() {
+      const subjectId = (document.getElementById("adminSubject") || {}).value;
+      const meetingCount = Number((document.getElementById("adminMeetings") || {}).value);
+      if (!subjectId || !meetingCount) { toast("Choose a subject and meeting count", "warn"); return; }
+      setSave("saving");
+      try {
+        await post("/admin/meetings", { subjectId: subjectId, meetingCount: meetingCount });
+        setSave("saved");
+        toast("Meetings updated");
+        await loadData(true);
+      } catch (error) {
+        setSave("failed");
+        toast("Update failed: " + error.message, "error");
+      }
+    }
+
+    async function createSubject() {
+      const subject = {
+        id: "subj-" + Date.now(),
+        code: (document.getElementById("nsCode").value || "").trim().toUpperCase(),
+        name: (document.getElementById("nsName").value || "").trim(),
+        type: "CORE",
+        schoolLevel: document.getElementById("nsLevel").value,
+        gradeLevel: Number(document.getElementById("nsGrade").value),
+        term: document.getElementById("nsTerm").value,
+        schoolYear: "2026-2027",
+        units: 10,
+        hoursPerWeek: Number(document.getElementById("nsMeetings").value) || 4,
+        weeklyMeetings: Number(document.getElementById("nsMeetings").value) || 4,
+        preferredDays: document.getElementById("nsFriday").checked ? ["Friday"] : ["Monday", "Tuesday", "Wednesday", "Thursday"],
+        isFridayOnly: document.getElementById("nsFriday").checked,
+        isHGP: document.getElementById("nsHgp").checked
+      };
+      if (!subject.code || !subject.name) { toast("Code and name are required", "warn"); return; }
+      try {
+        await post("/admin/subjects", { subject: subject, action: "create" });
+        state.openForm = null;
+        toast("Subject created");
+        await loadData(true);
+      } catch (error) {
+        toast("Create failed: " + error.message, "error");
+      }
+    }
+
+    async function deleteSubject(id) {
+      if (!confirm("Delete this subject from the catalog?")) return;
+      try {
+        await api("/subjects/" + encodeURIComponent(id), { method: "DELETE" });
+        toast("Subject deleted");
+        await loadData(true);
+      } catch (error) { toast("Delete failed: " + error.message, "error"); }
+    }
+
+    async function addTeacher() {
+      const name = (document.getElementById("tName").value || "").trim();
+      const department = document.getElementById("tDept").value;
+      if (!name) { toast("Teacher name is required", "warn"); return; }
+      try {
+        await post("/teachers", { teacher: {
+          name: name, department: department === "JHS" ? "Junior High School" : "Senior High School",
+          learningArea: document.getElementById("tArea").value, weeklyHours: Number(document.getElementById("tHours").value) || 18,
+          gradeLevels: department === "JHS" ? [7, 8, 9, 10] : [11, 12], status: "Active"
+        } });
+        state.openForm = null;
+        toast("Teacher added");
+        await loadData(true);
+      } catch (error) { toast("Add failed: " + error.message, "error"); }
+    }
+
+    async function deleteTeacher(id) {
+      if (!confirm("Remove this faculty member?")) return;
+      try {
+        await api("/teachers/" + encodeURIComponent(id), { method: "DELETE" });
+        toast("Teacher removed");
+        await loadData(true);
+      } catch (error) { toast("Remove failed: " + error.message, "error"); }
+    }
+
+    async function addSection() {
+      const name = (document.getElementById("secName").value || "").trim();
+      const grade = Number(document.getElementById("secGrade").value);
+      if (!name) { toast("Section name is required", "warn"); return; }
+      const adviserId = document.getElementById("secAdviser").value;
+      const adviser = state.teachers.find(teacher => teacher.id === adviserId);
+      try {
+        await post("/sections", { section: {
+          name: name, grade: grade, schoolLevel: grade >= 11 ? "SHS" : "JHS",
+          adviserId: adviserId, adviserName: adviser ? adviser.name : "Unassigned",
+          room: (document.getElementById("secRoom").value || "").trim() || "Room " + grade + "-H",
+          shift: document.getElementById("secShift").value, strand: grade >= 11 ? "GAS" : null
+        } });
+        state.openForm = null;
+        toast("Section added");
+        await loadData(true);
+      } catch (error) { toast("Add failed: " + error.message, "error"); }
+    }
+
+    async function deleteSection(id) {
+      if (!confirm("Delete this section?")) return;
+      try {
+        await api("/sections/" + encodeURIComponent(id), { method: "DELETE" });
+        if (state.sectionId === id) state.sectionId = null;
+        toast("Section deleted");
+        await loadData(true);
+      } catch (error) { toast("Delete failed: " + error.message, "error"); }
+    }
+
+    function addYear() {
+      const value = (document.getElementById("newYear").value || "").trim();
+      if (!value) { toast("Enter a school year", "warn"); return; }
+      if (state.years.some(year => year.year === value)) { toast("That school year already exists", "warn"); return; }
+      state.years.forEach(year => { year.active = false; });
+      state.years.push({ year: value, active: true, terms: ["1st", "2nd", "3rd", "4th"].map(key => ({ key: key, start: "—", end: "—" })) });
+      state.schoolYear = value;
+      state.term = "1st";
+      toast("School year added");
+      render();
+    }
+
+    function printSchedule() {
+      document.body.classList.add("printing");
+      window.print();
+      setTimeout(() => document.body.classList.remove("printing"), 600);
+    }
+
+    function formValue(id) {
+      const element = document.getElementById(id);
+      return element ? element.value : "";
+    }
+
+    async function loadBell(grade) {
+      try {
+        const payload = await api("/bell-schedule?grade=" + (Number(grade) || 7));
+        state.bell = payload.bellSchedule || state.bell;
+        state.gradeStartTimes = payload.gradeStartTimes || state.gradeStartTimes;
+      } catch (error) { /* keep the previous bell */ }
+    }
+
+    async function saveTeacherFromForm() {
+      const id = state.editTeacherId;
+      const name = formValue("tName").trim();
+      const learningArea = formValue("tArea");
+      const weeklyHours = Number(formValue("tHours")) || 18;
+      const gradeLevels = Array.from(document.querySelectorAll(".tGrade:checked")).map(input => Number(input.value));
+      if (!name) { toast("Teacher name is required", "warn"); return; }
+      if (!gradeLevels.length) { toast("Select at least one grade level", "warn"); return; }
+      try {
+        await post("/teachers", { teacher: {
+          id: id || undefined,
+          name: name,
+          learningArea: learningArea,
+          weeklyHours: weeklyHours,
+          gradeLevels: gradeLevels,
+          department: gradeLevels.every(grade => grade >= 11) ? "Senior High School" : "Junior High School",
+          status: "Active"
+        } });
+        state.openForm = null;
+        state.editTeacherId = null;
+        toast(id ? "Teacher updated" : "Teacher added");
+        await loadData(true);
+      } catch (error) { toast("Save failed: " + error.message, "error"); }
+    }
+
+    async function createAssignment() {
+      const sectionId = formValue("assignSection");
+      const subjectId = formValue("assignSubject");
+      const teacherId = formValue("assignTeacher");
+      if (!sectionId || !subjectId || !teacherId) { toast("Choose a section, subject and teacher", "warn"); return; }
+      try {
+        await post("/assignments", { sectionId: sectionId, subjectId: subjectId, teacherId: teacherId });
+        state.assignSectionId = sectionId;
+        state.assignSubjectId = subjectId;
+        state.assignTeacherId = teacherId;
+        toast("Assignment saved");
+        await loadData(true);
+      } catch (error) { toast("Assignment failed: " + error.message, "error"); }
+    }
+
+    async function removeAssignment(pair) {
+      const parts = String(pair || "").split("|");
+      if (parts.length !== 2) return;
+      try {
+        await post("/assignments", { sectionId: parts[0], subjectId: parts[1], teacherId: null });
+        toast("Assignment removed");
+        await loadData(true);
+      } catch (error) { toast("Remove failed: " + error.message, "error"); }
+    }
+
+    async function saveStartTime(grade) {
+      const select = document.querySelector('[data-start-grade="' + grade + '"]');
+      if (!select) return;
+      try {
+        const result = await post("/admin/grade-start-times", { grade: Number(grade), startTime: select.value });
+        state.gradeStartTimes = result.gradeStartTimes || state.gradeStartTimes;
+        toast("Grade " + grade + " now starts at " + select.value);
+        const section = currentSection();
+        if (section && Number(section.grade) === Number(grade)) await refreshPreview(true);
+        else await loadBell(section ? section.grade : 7);
+        render();
+      } catch (error) { toast("Update failed: " + error.message, "error"); }
+    }
+
+    /* ---------- CSV ---------- */
+
+    function downloadCsv(name, rows) {
+      const csv = rows.map(row => row.map(cell => '"' + String(cell == null ? "" : cell).replace(/"/g, '""') + '"').join(",")).join("\r\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast("Exported " + name);
+    }
+
+    function exportFaculty() {
+      downloadCsv("atlas-faculty.csv", [["Name", "Department", "Learning Area", "Grade Levels", "Weekly Hours"]].concat(
+        state.teachers.map(teacher => [teacher.name, teacher.department, teacher.learningArea, (teacher.gradeLevels || []).join(" "), teacher.weeklyHours])
+      ));
+    }
+
+    function exportSections() {
+      downloadCsv("atlas-sections.csv", [["Section", "Grade", "Level", "Adviser", "Room", "Shift", "Strand"]].concat(
+        state.sections.map(section => [section.name, section.grade, section.schoolLevel, section.adviserName, section.room, section.shift, section.strand || ""])
+      ));
+    }
+
+    function exportSubjects() {
+      downloadCsv("atlas-subjects.csv", [["Code", "Name", "Level", "Grade", "Term", "Meetings", "Friday Only", "HGP"]].concat(
+        state.subjects.map(subject => [subject.code, subject.name, subject.schoolLevel, subject.gradeLevel, subject.term, subject.weeklyMeetings, subject.isFridayOnly, subject.isHGP])
+      ));
+    }
+
+    function exportSchedule() {
+      const maps = schedMaps(state.generated);
+      const bell = (state.generated && state.generated.bellSchedule) || state.bell || [];
+      const rows = [["Day", "Period", "Time", "Subject", "Teacher"]];
+      bell.forEach(slot => {
+        if (slot.break || !slot.period) return;
+        TT_DAYS.forEach(day => {
+          const entry = maps.core[day + ":" + slot.period];
+          if (entry) rows.push([day, slot.period, slot.start + " - " + slot.end, entry.subject.name, entry.subject.teacherName || "Unassigned"]);
+        });
+        const fridayEntry = maps.friday[slot.period];
+        if (fridayEntry) rows.push(["Friday", slot.period, slot.start + " - " + slot.end, fridayEntry.subject.name, fridayEntry.subject.teacherName || "Unassigned"]);
+      });
+      downloadCsv("atlas-timetable.csv", rows);
+    }
+
+    /* ---------- live integration ---------- */
+
+    async function checkLive() {
+      const started = performance.now();
+      try {
+        await fetch(LIVE_ATLAS_URL + "/manifest.json", { mode: "no-cors", cache: "no-store" });
+        state.live = { checked: true, reachable: true, ms: Math.round(performance.now() - started), embedded: state.live.embedded };
+        toast("Live ATLAS is reachable");
+      } catch (error) {
+        state.live = { checked: true, reachable: false, ms: Math.round(performance.now() - started), embedded: state.live.embedded };
+        toast("Live ATLAS did not respond", "error");
+      }
+      render();
+    }
+
+    async function ensureSqlJs() {
+      if (window.initSqlJs) return;
+      await new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js";
+        script.async = true;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error("Could not load sql.js"));
+        document.head.appendChild(script);
+      });
+    }
+
+    /* ---------- database import ---------- */
+
+    function snapshotRoot(raw) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+      const wrapped = raw.data || raw.snapshot || raw.database || raw.workspace;
+      if (wrapped && typeof wrapped === "object" && !Array.isArray(wrapped) &&
+        (Array.isArray(wrapped.subjects) || Array.isArray(wrapped.teachers) || Array.isArray(wrapped.sections))) return wrapped;
+      return raw;
+    }
+
+    function snapshotList(root, keys) {
+      for (const key of keys) {
+        if (Array.isArray(root[key]) && root[key].length) return root[key];
+      }
+      return [];
+    }
+
+    function snapshotCounts(snapshot) {
+      const root = snapshotRoot(snapshot);
+      const subjects = snapshotList(root, ["subjects", "subjectCatalog", "catalog"]);
+      const teachers = snapshotList(root, ["teachers", "faculty"]);
+      const sections = snapshotList(root, ["sections", "classSections", "class_sections"]);
+      const classrooms = snapshotList(root, ["classrooms", "rooms"]);
+      const areas = snapshotList(root, ["learningAreas", "learning_areas", "areas"]);
+      const assignments = snapshotList(root, ["assignments", "teachingAssignments", "teaching_assignments"]);
+      const startTimes = root.gradeStartTimes || root.grade_start_times || root.startTimes || {};
+      return {
+        subjects: subjects.length,
+        teachers: teachers.length,
+        sections: sections.length || classrooms.length,
+        learningAreas: areas.length,
+        assignments: assignments.length,
+        gradeStartTimes: startTimes && typeof startTimes === "object" ? Object.keys(startTimes).length : 0
+      };
+    }
+
+    function sqliteRows(db, table) {
+      const result = db.exec('SELECT * FROM "' + table + '"');
+      if (!result.length) return [];
+      const columns = result[0].columns;
+      return result[0].values.map(values => {
+        const row = {};
+        columns.forEach((column, index) => { row[column] = values[index]; });
+        return row;
+      });
+    }
+
+    async function readSqliteSnapshot(file) {
+      await ensureSqlJs();
+      const SQL = await window.initSqlJs({ locateFile: f => "https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/" + f });
+      const db = new SQL.Database(new Uint8Array(await file.arrayBuffer()));
+      try {
+        const tables = new Set(sqliteRows(db, "sqlite_master").filter(row => row.type === "table").map(row => row.name));
+        if (tables.has("app_snapshot")) {
+          const rows = sqliteRows(db, "app_snapshot");
+          const payload = rows.length ? rows[rows.length - 1].data : null;
+          if (!payload) throw new Error("app_snapshot is empty");
+          return JSON.parse(payload);
+        }
+        const read = names => names.filter(name => tables.has(name)).reduce((rows, name) => rows.concat(sqliteRows(db, name)), []);
+        return {
+          subjects: read(["subjects"]),
+          teachers: read(["teachers", "faculty"]),
+          sections: read(["sections", "class_sections"]),
+          classrooms: read(["classrooms", "rooms"]),
+          learningAreas: read(["learning_areas", "learningAreas", "areas"]),
+          assignments: read(["assignments", "teaching_assignments"]),
+          gradeStartTimes: read(["grade_start_times"]).reduce((result, row) => {
+            const grade = Number(row.grade != null ? row.grade : row.grade_level);
+            const time = row.start_time || row.startTime || row.value;
+            if (grade && time) result[grade] = time;
+            return result;
+          }, {})
+        };
+      } finally {
+        db.close();
+      }
+    }
+
+    async function parseImportFile() {
+      const input = document.getElementById("importFile");
+      const file = input && input.files && input.files[0];
+      if (!file) { toast("Choose an export file first", "warn"); return; }
+      state.imported = { snapshot: null, fileName: file.name, counts: null, error: "", importing: false };
+      try {
+        const snapshot = /\.json$/i.test(file.name) ? JSON.parse(await file.text()) : await readSqliteSnapshot(file);
+        const counts = snapshotCounts(snapshot);
+        if (!counts.subjects && !counts.teachers && !counts.sections) {
+          throw new Error("The export does not contain subjects, teachers or sections");
+        }
+        state.imported.snapshot = snapshot;
+        state.imported.counts = counts;
+        toast("Parsed " + file.name + " · " + (counts.subjects + counts.teachers + counts.sections) + " records ready");
+      } catch (error) {
+        state.imported.error = error.message;
+        toast("Import failed: " + error.message, "error");
+      }
+      render();
+    }
+
+    function clearImport() {
+      state.imported = { snapshot: null, fileName: "", counts: null, error: "", importing: false };
+      render();
+    }
+
+    async function importDatabase() {
+      if (!state.imported.snapshot) return;
+      state.imported.importing = true;
+      state.imported.error = "";
+      render();
+      try {
+        const result = await post("/admin/import", { snapshot: state.imported.snapshot, fileName: state.imported.fileName });
+        const root = snapshotRoot(state.imported.snapshot);
+        state.sectionId = null;
+        state.assignSectionId = null;
+        state.assignSubjectId = null;
+        state.assignTeacherId = null;
+        state.generated = null;
+        state.generatedTerm = null;
+        state.validation = null;
+        state.imported = { snapshot: null, fileName: "", counts: null, error: "", importing: false };
+        applyImportedYears(root, result);
+        await loadData(true);
+        const counts = (result && result.imported) || {};
+        toast("Database loaded · " + (counts.subjects || 0) + " subjects · " + (counts.teachers || 0) + " teachers · " + (counts.sections || 0) + " sections");
+      } catch (error) {
+        state.imported.importing = false;
+        state.imported.error = error.message;
+        render();
+        toast("Import failed: " + error.message, "error");
+      }
+    }
+
+    function applyImportedYears(root, result) {
+      const schoolYear = (result && result.schoolYear) || root.schoolYear || root.school_year || "";
+      const term = (result && result.term) || root.term || root.activeTerm || root.active_term || "";
+      const years = Array.isArray(root.years) ? root.years : [];
+      if (years.length) {
+        state.years = years.map(year => ({
+          year: String(year.year || year.schoolYear || year.school_year || ""),
+          active: Boolean(year.active),
+          terms: (Array.isArray(year.terms) ? year.terms : []).map(item => ({
+            key: String(item.key || item.term || ""),
+            start: String(item.start || ""),
+            end: String(item.end || "")
+          }))
+        })).filter(year => year.year);
+      } else if (schoolYear) {
+        state.years = [{ year: schoolYear, active: true, terms: [] }];
+      }
+      if (schoolYear) {
+        state.schoolYear = schoolYear;
+        if (!state.years.some(year => year.active) && state.years.length) {
+          state.years = state.years.map((year, index) => ({ ...year, active: index === 0 }));
+        }
+      }
+      if (term && TERMS.includes(term)) state.term = term;
+    }
+
+    function importCountRows(counts) {
+      if (!counts) return "";
+      return [
+        ["Subjects", counts.subjects],
+        ["Teachers", counts.teachers],
+        ["Sections", counts.sections],
+        ["Learning areas", counts.learningAreas],
+        ["Teaching assignments", counts.assignments],
+        ["Grade start times", counts.gradeStartTimes]
+      ].map(row => "<tr><td>" + esc(row[0]) + "</td><td>" + esc(row[1] || 0) + "</td></tr>").join("");
+    }
+
+    /* ---------- modal, tour, assistant ---------- */
+
+    function openModal(title, html) {
+      const modal = document.getElementById("modal");
+      document.getElementById("modalBody").innerHTML = '<div class="modal-head"><h2>' + esc(title) + '</h2><button class="modal-close" id="modalClose" aria-label="Close">×</button></div>' + html;
+      modal.classList.add("open");
+      const close = document.getElementById("modalClose");
+      if (close) close.addEventListener("click", closeModal);
+      modal.addEventListener("click", event => { if (event.target === modal) closeModal(); }, { once: true });
+    }
+
+    function closeModal() {
+      document.getElementById("modal").classList.remove("open");
+    }
+
+    const TOUR_STEPS = [
+      "Dashboard shows faculty, sections, learning areas and weekly teaching hours at a glance.",
+      "Quick Actions open any workspace task — scheduling, faculty, sections, validation or reports.",
+      "School Year & Terms sets the active term used for generation and validation.",
+      "Teachers & Loads tracks each faculty member's learning area and weekly load.",
+      "Classroom Schedule generates and prints the selected section's class program.",
+      "Schedule Conflicts runs all seven ATLAS policies against the active term."
+    ];
+
+    function openTour() {
+      openModal("Guided Tour", '<div class="tour-list">' + TOUR_STEPS.map((step, index) =>
+        '<div class="tour-step"><span class="n">' + (index + 1) + "</span><span>" + esc(step) + "</span></div>").join("") +
+        '</div><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-ghost" id="tourClose">Close</button><button class="btn btn-primary" id="tourStart">Open Dashboard</button></div>');
+      document.getElementById("tourClose").addEventListener("click", closeModal);
+      document.getElementById("tourStart").addEventListener("click", () => { closeModal(); state.view = "dashboard"; render(); });
+    }
+
+    function assistantAnswer(question) {
+      const q = question.toLowerCase();
+      if (/conflict|policy|valid/.test(q)) return "Open Schedule Conflicts and press Validate Schedule. All seven policies are checked against the active term; each conflict includes a suggested fix.";
+      if (/teacher|faculty|load/.test(q)) return "Teachers & Loads lists every faculty member with their learning area and weekly hours. The dashboard total is the sum of those loads.";
+      if (/section|adviser|room/.test(q)) return "Sections shows each class with its adviser, room and shift. Use Add Section to create one, or the section picker on the Dashboard to preview its timetable.";
+      if (/schedule|timetable|generate/.test(q)) return "Classroom Schedule generates the class program for the selected section. Monday–Thursday and Friday are previewed separately, and Print produces a clean copy.";
+      if (/year|term/.test(q)) return "School Year & Terms controls the active school year and term. Generation and validation always use the active term.";
+      return "I can help with schedules, sections, teachers, learning areas, terms and policy validation. This assistant answers from the workspace data and does not call an external model.";
+    }
+
+    function openAssistant() {
+      openModal("Ask ATLAS AI", '<div class="tiny muted">Offline assistant · answers come from this workspace and the ATLAS policy rules.</div>' +
+        '<div class="ai-log" id="aiLog"><div class="ai-msg">Ask about schedules, conflicts, teachers, sections or terms.</div></div>' +
+        '<div class="inline" style="margin-top:8px"><input class="input" id="aiInput" placeholder="e.g. How do I fix a conflict?" style="flex:1"><button class="btn btn-primary" id="aiSend">Ask</button></div>');
+      const send = () => {
+        const input = document.getElementById("aiInput");
+        const question = (input.value || "").trim();
+        if (!question) return;
+        const log = document.getElementById("aiLog");
+        log.insertAdjacentHTML("beforeend", '<div class="ai-msg me">' + esc(question) + '</div><div class="ai-msg">' + esc(assistantAnswer(question)) + "</div>");
+        input.value = "";
+        log.scrollTop = log.scrollHeight;
+      };
+      document.getElementById("aiSend").addEventListener("click", send);
+      document.getElementById("aiInput").addEventListener("keydown", event => { if (event.key === "Enter") send(); });
+    }
+
+    /* ---------- boot ---------- */
+
+    document.getElementById("nav").addEventListener("click", event => {
+      const btn = event.target.closest("button[data-view]");
+      if (!btn) return;
+      state.view = btn.dataset.view;
+      state.openForm = null;
+      render();
+    });
+
+    document.querySelectorAll(".top-chips [data-go]").forEach(btn => btn.addEventListener("click", () => { state.view = btn.dataset.go; render(); }));
+    document.getElementById("tourBtn").addEventListener("click", openTour);
+    document.getElementById("assistantBtn").addEventListener("click", openAssistant);
+    document.getElementById("modal").addEventListener("keydown", event => { if (event.key === "Escape") closeModal(); });
+
+    setMode("checking");
+    render();
+    loadData(true);
+    try {
+      if (!localStorage.getItem("atlas-tour-seen")) {
+        localStorage.setItem("atlas-tour-seen", "1");
+        setTimeout(openTour, 800);
+      }
+    } catch (error) { /* storage unavailable */ }
+  </script>
+</body>
+</html>

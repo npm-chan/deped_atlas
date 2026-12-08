@@ -1,0 +1,745 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ATLAS Scheduler - Admin Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0f0f1a;
+      --bg-subtle: #1a1a24;
+      --fg: #e4e4f0;
+      --muted: #7a7a9a;
+      --accent: #00d4aa;
+      --accent-dim: rgba(0, 212, 170, 0.12);
+      --card: #161624;
+      --border: #2a2a3a;
+      --error: #ff4757;
+      --warning: #ffa502;
+      --success: #00d4aa;
+      --primary: #6c5ce7;
+      --info: #118ab2;
+    }
+    
+    * {
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      min-height: 100vh;
+      margin: 0;
+    }
+    
+    .bg-pattern {
+      position: fixed;
+      inset: 0;
+      background-image: 
+        radial-gradient(ellipse at 20% 20%, rgba(108, 92, 231, 0.08) 0%, transparent 50%),
+        radial-gradient(ellipse at 80% 80%, rgba(0, 212, 170, 0.05) 0%, transparent 50%);
+      pointer-events: none;
+      z-index: 0;
+    }
+    
+    .app-shell {
+      position: relative;
+      z-index: 1;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    
+    .sidebar {
+      min-height: 100vh;
+      background: var(--bg-subtle);
+      border-right: 1px solid var(--border);
+    }
+    
+    .sidebar-btn {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 20px;
+      color: var(--muted);
+      text-align: left;
+      background: transparent;
+      border: none;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      margin: 4px 8px;
+    }
+    
+    .sidebar-btn:hover {
+      background: var(--card);
+      color: var(--fg);
+    }
+    
+    .sidebar-btn.active {
+      background: var(--accent-dim);
+      color: var(--accent);
+    }
+    
+    .main-content {
+      flex: 1;
+      padding: 24px;
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+    
+    .page-title {
+      font-size: 1.8rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin-bottom: 24px;
+    }
+    
+    .section-title {
+      font-size: 1.1rem;
+      font-weight: 600;
+      margin-bottom: 20px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 20px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    
+    .card-header h3 {
+      font-weight: 600;
+      margin: 0;
+    }
+    
+    .status-indicator {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 8px;
+      background: var(--bg-subtle);
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    
+    .status-indicator.good { background: rgba(0, 212, 170, 0.15); color: var(--success); }
+    .status-indicator.warning { background: rgba(255, 165, 2, 0.15); color: var(--warning); }
+    .status-indicator.error { background: rgba(255, 71, 87, 0.15); color: var(--error); }
+    
+    .policy-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      background: var(--accent-dim);
+      color: var(--accent);
+      border-radius: 20px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      margin-right: 6px;
+      margin-bottom: 4px;
+    }
+    
+    .policy-chip.good { background: rgba(0, 212, 170, 0.12); color: var(--success); }
+    .policy-chip.warning { background: rgba(255, 165, 2, 0.12); color: var(--warning); }
+    .policy-chip.error { background: rgba(255, 71, 87, 0.12); color: var(--error); }
+    
+    .input-field {
+      width: 100%;
+      padding: 12px 16px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--fg);
+      font-size: 0.9rem;
+      transition: all 0.2s;
+    }
+    
+    .input-field:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    
+    .input-field::placeholder {
+      color: var(--muted);
+    }
+    
+    .select-field {
+      appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M2 5l6 6 6-6' stroke='%237a7a9a' stroke-width='2'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-right: 12px;
+      background-size: 16px;
+      padding-right: 32px;
+    }
+    
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 20px;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      font-weight: 500;
+      cursor: pointer;
+      border: none;
+      transition: all 0.2s ease;
+    }
+    
+    .btn-primary {
+      background: var(--accent);
+      color: var(--bg);
+    }
+    
+    .btn-primary:hover {
+      background: #00f0c2;
+      transform: translateY(-1px);
+    }
+    
+    .btn-secondary {
+      background: var(--bg-subtle);
+      color: var(--fg);
+    }
+    
+    .btn-secondary:hover {
+      background: var(--border);
+    }
+    
+    .btn-danger {
+      background: rgba(255, 71, 87, 0.15);
+      color: var(--error);
+    }
+    
+    .btn-danger:hover {
+      background: var(--error);
+      color: white;
+    }
+    
+    .btn-small {
+      padding: 6px 12px;
+      font-size: 0.8rem;
+    }
+    
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 8px;
+      background: var(--bg-subtle);
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 500;
+    }
+    
+    .badge.success { background: rgba(0, 212, 170, 0.15); color: var(--success); }
+    .badge.warning { background: rgba(255, 165, 2, 0.15); color: var(--warning); }
+    .badge.error { background: rgba(255, 71, 87, 0.15); color: var(--error); }
+    
+    .conflict-item {
+      padding: 12px 16px;
+      background: var(--bg-subtle);
+      border-radius: 10px;
+      margin-bottom: 8px;
+      border-left: 3px solid var(--border);
+    }
+    
+    .conflict-item.error { border-left-color: var(--error); }
+    .conflict-item.warning { border-left-color: var(--warning); }
+    .conflict-item.success { border-left-color: var(--success); }
+    
+    .conflict-severity {
+      display: inline-flex;
+      padding: 2px 6px;
+      background: var(--bg-subtle);
+      border-radius: 4px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      margin-left: 8px;
+    }
+    
+    .conflict-severity.error { background: var(--error); color: white; }
+    .conflict-severity.warning { background: var(--warning); color: var(--bg); }
+    .conflict-severity.success { background: var(--success); color: var(--bg); }
+    
+    .policy-progress {
+      height: 8px;
+      background: var(--bg-subtle);
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    
+    .policy-progress-fill {
+      height: 100%;
+      border-radius: 4px;
+      transition: width 0.3s ease;
+    }
+    
+    @media (max-width: 768px) {
+      .sidebar {
+        display: none;
+      }
+      .main-content {
+        padding: 16px;
+      }
+      .page-title {
+        font-size: 1.5rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Background -->
+  <div class="bg-pattern"></div>
+  
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <div class="sidebar" id="sidebar">
+      <button class="sidebar-btn active" data-page="overview">Overview</button>
+      <button class="sidebar-btn" data-page="policy1">Policy 1: Meetings</button>
+      <button class="sidebar-btn" data-page="policy2">Policy 2: Periods</button>
+      <button class="sidebar-btn" data-page="policy3">Policy 3: Split</button>
+      <button class="sidebar-btn" data-page="policy4">Policy 4: Friday</button>
+      <button class="sidebar-btn" data-page="policy5">Policy 5: HGP</button>
+      <button class="sidebar-btn" data-page="policy6">Policy 6: JHS CRUD</button>
+      <button class="sidebar-btn" data-page="policy7">Policy 7: SHS</button>
+    </div>
+    
+    <!-- Main Content -->
+    <div class="main-content">
+      <!-- Overview Page -->
+      <div id="page-overview" class="page">
+        <h1 class="page-title">ATLAS Scheduler Admin</h1>
+        <p class="text-muted">Policy compliance dashboard</p>
+        
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+          <div class="card p-4">
+            <div class="policy-chip good" id="p1-status">Policy 1: Valid</div>
+            <div class="text-xs text-muted mt-1">Meetings per week configurable</div>
+          </div>
+          <div class="card p-4">
+            <div class="policy-chip good" id="p2-status">Policy 2: Valid</div>
+            <div class="text-xs text-muted mt-1">Mon-Thu consistent periods</div>
+          </div>
+          <div class="card p-4">
+            <div class="policy-chip good" id="p3-status">Policy 3: Valid</div>
+            <div class="text-xs text-muted mt-1">Split/rotation schedules</div>
+          </div>
+          <div class="card p-4">
+            <div class="policy-chip good" id="p4-status">Policy 4: Valid</div>
+            <div class="text-xs text-muted mt-1">Friday contiguous blocks</div>
+          </div>
+        </div>
+        
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+          <div class="card p-4">
+            <div class="policy-chip warning" id="p5-status">Policy 5: Warning</div>
+            <div class="text-xs text-muted mt-1">HGP flexible assignment</div>
+          </div>
+          <div class="card p-4">
+            <div class="policy-chip" id="p6-status">Policy 6: Valid</div>
+            <div class="text-xs text-muted mt-1">JHS CRUD operable</div>
+          </div>
+          <div class="card p-4">
+            <div class="policy-chip" id="p7-status">Policy 7: Valid</div>
+            <div class="text-xs text-muted mt-1">SHS term-specific</div>
+          </div>
+        </div>
+        
+        <div class="grid grid-cols-2 gap-4 mb-6">
+          <div class="card p-4">
+            <div class="text-xs text-muted mb-2">Total Conflicts</div>
+            <div class="text-3xl font-bold" id="total-conflicts">0</div>
+          </div>
+          <div class="card p-4">
+            <div class="text-xs text-muted mb-2">Errors</div>
+            <div class="text-3xl font-bold text-error" id="error-count">0</div>
+          </div>
+          <div class="card p-4">
+            <div class="text-xs text-muted mb-2">Warnings</div>
+            <div class="text-3xl font-bold text-warning" id="warning-count">0</div>
+          </div>
+          <div class="card p-4">
+            <div class="text-xs text-muted mb-2">Info</div>
+            <div class="text-3xl font-bold" id="info-count">0</div>
+          </div>
+        </div>
+        
+        <div class="grid grid-cols-2 gap-4 mb-6">
+          <button class="btn btn-primary w-full" onclick="loadPolicy1()">Configure Policy 1: Meetings/Week</button>
+          <button class="btn btn-secondary w-full" onclick="loadPolicy2()">Configure Policy 2: Periods Mon-Thu</button>
+        </div>
+        <div class="grid grid-cols-2 gap-4 mb-6">
+          <button class="btn btn-primary w-full" onclick="loadPolicy3()">Configure Policy 3: Split/Rotation</button>
+          <button class="btn btn-secondary w-full" onclick="loadPolicy4()">Configure Policy 4: Friday Schedule</button>
+        </div>
+        <div class="grid grid-cols-2 gap-4 mb-6">
+          <button class="btn btn-primary w-full" onclick="loadPolicy5()">Configure Policy 5: HGP per Grade</button>
+          <button class="btn btn-secondary w-full" onclick="loadPolicy6()">Configure Policy 6: JHS CRUD</button>
+        </div>
+        <button class="btn btn-secondary w-full" onclick="loadPolicy7()">Configure Policy 7: SHS Term-Specific</button>
+      </div>
+      
+      <!-- Policy 1 Page -->
+      <div id="page-policy1" class="page hidden">
+        <h2 class="section-title">Policy 1: Admin-Configurable Meetings per Week</h2>
+        <p class="text-muted mb-4">Admin decides 4, 5, or other meetings per subject. Not hardcoded 4x.</p>
+        
+        <div class="card">
+          <div class="card-header">
+            <h3>Configure Weekly Meetings</h3>
+            <select id="p1-subject-select" class="input-field select-field" style="margin-bottom: 12px;">
+              <option value="">-- Select Subject --</option>
+            </option>
+          </div>
+          
+          <div class="mb-4">
+            <label class="text-sm text-muted block mb-1">Weekly Meeting Count</label>
+            <input type="number" id="p1-meeting-count" class="input-field" min="1" max="12" placeholder="4, 5, or other">
+          </div>
+          
+          <button class="btn btn-primary w-full" onclick="applyPolicy1()">Apply Weekly Meetings</button>
+          <small class="text-muted display-block mt-2">Policy 1: Admin sets meetings per subject (4, 5, or other). Not rigidly hardcoded.</small>
+        </div>
+        
+        <div class="card">
+          <div class="card-header">
+            <h3>Current Subject Meeting Configurations</h3>
+            <div id="p1-subjects-list" style="max-height: 300px; overflow-y: auto; padding-right: 8px;">
+              <!-- Loaded dynamically -->
+            </div>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Policy 2 Page -->
+      <div id="page-policy2" class="page hidden">
+        <h2 class="section-title">Policy 2: Consistent Period Mon–Thu</h2>
+        <p class="text-muted mb-4">Same period number for same pattern Monday-Thursday when meeting count identical.</p>
+        
+        <div class="grid grid-cols-2 gap-4 mb-6">
+          <div class="card p-4">
+            <h4 class="text-sm text-muted mb-3">Configuration</h4>
+            <label class="block text-sm text-muted mb-1">Consistent Periods Enabled</label>
+            <select id="p2-consistent" class="input-field select-field">
+              <option value="true">Enabled</option>
+              <option value="false">Disabled</option>
+            </select>
+            <label class="block text-sm text-muted mt-2">Friday Pattern Different</label>
+            <select id="p2-friday-different" class="input-field select-field">
+              <option value="true">Yes</option>
+              <option value="false">No</option>
+            </select>
+          </div>
+          <div class="card p-4">
+            <h4 class="text-sm text-muted mb-3">Preview</h4>
+            <div id="p2-preview" style="height: 120px; background: var(--bg-subtle); border-radius: 8px; padding: 12px; min-height: 120px;">
+              <div class="text-xs text-muted text-center" style="line-height: 1.4;">Select subjects to preview period assignments</div>
+            </div>
+          </div>
+        </div>
+        
+        <div class="card">
+          <div class="card-header">
+            <h3>Subject Period Assignments</h3>
+            <select id="p2-subjects" multiple class="input-field select-field" style="height: 150px; width: 100%; font-size: 0.8rem;">
+              <!-- Loaded dynamically -->
+            </select>
+          </div>
+          <div id="p2-conflicts" style="margin-top: 12px; max-height: 200px; overflow-y: auto; display: none;">
+            <div class="text-xs text-error mb-2">Conflicts found:</div>
+            <div class="conflict-list"></div>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Policy 3 Page -->
+      <div id="page-policy3" class="page hidden">
+        <h2 class="section-title">Policy 3: Split/Rotation Mid-Week</h2>
+        <p class="text-muted mb-4">Same time slot/period but different subject on different days (e.g., period 7: TLE Mon-Tue, ESP Wed-Thu).</p>
+        
+        <div class="grid grid-cols-2 gap-4 mb-6">
+          <div class="card p-4">
+            <h4 class="text-sm text-muted mb-3">Split Assignment</h4>
+            <label class="block text-sm text-muted mb-1">Period Slot</label>
+            <input type="number" id="p3-period" class="input-field" placeholder="7" min="1" max="8">
+            <label class="block text-sm text-muted mb-1">Subject 1 (Days)</label>
+            <input type="text" id="p3-subj1-days" class="input-field" placeholder="Mon,Tue">
+            <label class="block text-sm text-muted mb-1">Subject 2 (Days)</label>
+            <input type="text" id="p3-subj2-days" class="input-field" placeholder="Wed,Thu">
+          </div>
+          <div class="card p-4">
+            <h4 class="text-sm text-muted mb-3">Add Split Assignment</h4>
+            <button class="btn btn-primary w-full" onclick="addSplitAssignment()">Add Split Assignment</button>
+          </div>
+        </div>
+        
+        <div class="card">
+          <div class="card-header">
+            <h3>Current Split Assignments</h3>
+            <div id="p3-current-splits">
+              <!-- Loaded dynamically -->
+            </div>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Policy 4 Page -->
+      <div id="page-policy4" class="page hidden">
+        <h2 class="section-title">Policy 4: Friday Schedule & Contiguous Blocks</h2>
+        <p class="text-muted mb-4">
+          Friday contiguous 2-period blocks (4 meetings → [1,2,4,5]; 5 meetings → [1,2,3,5,6]).
+          HGP automatically included. Friday pattern differs from Mon-Thu.
+        </p>
+        
+        <div class="grid grid-cols-2 gap-4 mb-6">
+          <div class="card p-4">
+            <h4 class="text-sm text-muted mb-3">Friday Configuration</h4>
+            <label class="block text-sm text-muted mb-1">Friday Contiguous Blocks</label>
+            <select id="p4-contiguous" class="input-field select-field">
+              <option value="true">Enabled</option>
+              <option value="false">Disabled</option>
+            </select>
+            <label class="block text-sm text-muted mt-2">Friday Pattern Different from Mon-Thu</label>
+            <select id="p4-pattern-different" class="input-field select-field">
+              <option value="true">Yes</option>
+              <option value="false">No</option>
+            </select>
+          </div>
+          <div class="card p-4">
+            <h4 class="text-sm text-muted mb-3">Block Patterns</h4>
+            <p class="text-xs text-muted mb-2">4 meetings: [1,2] [4,5] (two blocks)</p>
+            <p class="text-xs text-muted mb-2">5 meetings: [1,2,3] [5,6] (block + isolated)</p>
+          </div>
+        </div>
+        
+        <div class="card">
+          <div class="card-header">
+            <h3>Friday Schedule Conflicts</h3>
+            <div id="p4-conflicts" style="max-height: 300px; overflow-y: auto;">
+              <!-- Loaded dynamically -->
+            </div>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Policy 5 Page -->
+      <div id="page-policy5" class="page hidden">
+        <h2 class="section-title">Policy 5: HGP per Grade Level (Flexible, Not Fixed)</h2>
+        <p class="text-muted mb-4">
+          HGP time varies per grade level based on adviser availability. NOT fixed/hardcoded same period for all grades.
+        </p>
+        
+        <div class="grid grid-cols-2 gap-4 mb-6">
+          <div class="card p-4">
+            <h4 class="text-sm text-muted mb-3">HGP Assignment</h4>
+            <label class="block text-sm text-muted mb-1">Grade Level</label>
+            <select id="p5-grade" class="input-field select-field">
+              <option value="7">Grade 7</option>
+              <option value="8">Grade 8</option>
+              <option value="9">Grade 9</option>
+              <option value="10">Grade 10</option>
+              <option value="11">Grade 11</option>
+              <option value="12">Grade 12</option>
+            </select>
+            <label class="block text-sm text-muted mt-1">Available Periods</label>
+            <input type="range" id="p5-periods" class="input-field" min="1" max="7" value="1">
+            <span id="p5-periods-value">Period 1</span>
+          </div>
+          <div class="card p-4">
+            <h4 class="text-sm text-muted mb-3">Current HGP Schedules</h4>
+            <div id="p5-current-hgp">
+              <!-- Loaded dynamically -->
+            </div>
+          </div>
+        </div>
+        
+        <div class="card">
+          <div class="card-header">
+            <h3>Policy 5 Validation</h3>
+            <p class="text-sm text-muted">Checks that HGP periods are NOT the same for all grade levels (should be flexible).</p>
+            <div id="p5-validation">
+              <!-- Loaded dynamically -->
+            </div>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Policy 6 Page -->
+      <div id="page-policy6" class="page hidden">
+        <h2 class="section-title">Policy 6: JHS Subjects CRUD per Term</h2>
+        <p class="text-muted mb-4">
+          JHS subjects (grades 7-10) - "as is" per term but Admin can create/edit/update/delete.
+          Weekly meetings configurable per subject (Policy 1).
+        </p>
+        
+        <div class="grid grid-cols-2 gap-4 mb-6">
+          <div class="card p-4">
+            <h4 class="text-sm text-muted mb-3">JHS Subject List</h4>
+            <div id="p6-subjects-list">
+              <!-- Loaded dynamically -->
+            </div>
+          </div>
+          <div class="card p-4">
+            <h4 class="text-sm text-muted mb-3">Add/Edit Subject</h4>
+            <input type="hidden" id="p6-subject-id">
+            <label class="block text-sm text-muted mb-1">Subject Code</label>
+            <input type="text" id="p6-subject-code" class="input-field" placeholder="ENG7">
+            <label class="block text-sm text-muted mb-1">Subject Name</label>
+            <input type="text" id="p6-subject-name" class="input-field" placeholder="English 7">
+            <label class="block text-sm text-muted mb-1">Grade Level</label>
+            <select id="p6-grade" class="input-field select-field">
+              <option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option>
+            </select>
+            <label class="block text-sm text-muted mb-1">Weekly Meetings</label>
+            <input type="number" id="p6-weekly-meetings" class="input-field" min="1" max="8" value="4">
+            <label class="block text-sm text-muted mb-1">Term</label>
+            <select id="p6-term" class="input-field select-field">
+              <option value="1st">1st</option><option value="2nd">2nd</option><option value="3rd">3rd</option><option value="4th">4th</option>
+            </select>
+          </div>
+        </div>
+        
+        <button class="btn btn-primary w-full" onclick="savePolicy6Subject()">Save Subject</button>
+        <p class="text-sm text-muted mt-3">Policy 6: JHS grades 7-10, Admin can CRUD subjects, weeklyMeetings configured per subject.</p>
+      </div>
+      
+      <!-- Policy 7 Page -->
+      <div id="page-policy7" class="page hidden">
+        <h2 class="section-title">Policy 7: SHS Subjects Term-Specific/Manual</h2>
+        <p class="text-muted mb-4">
+          SHS subjects (grades 11-12) - term-specific, manually managed per term by Admin.
+          NOT auto-copied from previous term.
+        </p>
+        
+        <div class="grid grid-cols-2 gap-4 mb-6">
+          <div class="card p-4">
+            <h4 class="text-sm text-muted mb-3">SHS Subject List</h4>
+            <div id="p7-subjects-list">
+              <!-- Loaded dynamically -->
+            </div>
+          </div>
+          <div class="card p-4">
+            <h4 class="text-sm text-muted mb-3">Add/Edit SHS Subject</h4>
+            <input type="hidden" id="p7-subject-id">
+            <label class="block text-sm text-muted mb-1">Subject Code</label>
+            <input type="text" id="p7-subject-code" class="input-field" placeholder="STEM11">
+            <label class="block text-sm text-muted mb-1">Subject Name</label>
+            <input type="text" id="p7-subject-name" class="input-field" placeholder="STEM Strand 11">
+            <label class="block text-sm text-muted mb-1">Grade Level</label>
+            <select id="p7-grade" class="input-field select-field">
+              <option value="11">11</option><option value="12">12</option>
+            </select>
+            <label class="block text-sm text-muted mb-1">Term</label>
+            <select id="p7-term" class="input-field select-field">
+              <option value="1st">1st</option><option value="2nd">2nd</option><option value="3rd">3rd</option><option value="4th">4th</option>
+            </select>
+          </div>
+        </div>
+        
+        <button class="btn btn-primary w-full" onclick="savePolicy7Subject()">Save Subject</button>
+        <p class="text-sm text-muted mt-3">Policy 7: SHS grades 11-12, term-specific, manually managed per term (not auto-copied).</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // API Base URL (will be overridden for production)
+    const API_BASE = 'http://localhost:3000/api';
+    
+    // Tab switching
+    const sidebarBtns = document.querySelectorAll('.sidebar-btn');
+    const pageDivs = document.querySelectorAll('.page');
+    
+    sidebarBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        // Update sidebar
+        sidebarBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        
+        // Show corresponding page
+        pageDivs.forEach(page => page.classList.add('hidden'));
+        document.getElementById('page-' + btn.dataset.page).classList.remove('hidden');
+      });
+    });
+    
+    // Load subjects for Policy 1
+    async function loadPolicy1Subjects() {
+      try {
+        const res = await fetch(`${API_BASE}/subjects?schoolLevel=JHS`);
+        const data = await res.json();
+        const subjects = data.subjects || [];
+        
+        const select = document.getElementById('p1-subject-select');
+        select.innerHTML = '<option value="">-- Select Subject --</option>';
+        
+        subjects.forEach(subj => {
+          const opt = document.createElement('option');
+          opt.value = subj.id;
+          opt.textContent = `${subj.code} ${subj.name} [${subj.schoolLevel} Grade ${subj.gradeLevel}]: ${subj.weeklyMeetings} meetings`;
+          select.appendChild(opt);
+        });
+      } catch (e) {
+        console.error('Failed to load subjects:', e);
+      }
+    }
+    
+    // Apply Policy 1: Set weekly meetings
+    async function applyPolicy1() {
+      const subjectId = document.getElementById('p1-subject-select').value;
+      const meetingCount = document.getElementById('p1-meeting-count').value;
+      
+      if (!subjectId || !meetingCount) {
+        alert('Please select a subject and enter a meeting count');
+        return;
+      }
+      
+      try {
+        const res = await fetch(`${API_BASE}/admin/meetings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ subjectId, meetingCount })
+        });
+        const data = await res.json();
+        
+        if (data.success) {
+          alert('✓ ' + data.message);
+          loadPolicy1Subjects();
+          updatePolicyStatus('p1-status', 'good', 'Policy 1: Valid');
+        } else {
+          alert('✗ ' + (data.error || 'Failed to apply'));
+        }
+      } catch (e) {
+        alert('Error: ' + e.message);
+      }
+    }
+    
+    // Update policy status badge
+    function updatePolicyStatus(id, className, text) {
+      const el = document.getElementById(id);
+      el.className = `policy-chip ${className}`;
+      el.textContent = text;
+    }
+    
+    // Initialize
+    loadPolicy1Subjects();
+  </script>
+</body>
+</html>

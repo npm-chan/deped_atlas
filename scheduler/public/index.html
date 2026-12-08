@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ATLAS Scheduler - Full-Stack Web App</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0a0a0f;
+      --bg-subtle: #12121a;
+      --fg: #e8e8f0;
+      --muted: #6b6b80;
+      --accent: #00d4aa;
+      --accent-dim: rgba(0, 212, 170, 0.15);
+      --card: #16161f;
+      --border: #2a2a3a;
+      --error: #ff4757;
+      --warning: #ffa502;
+      --success: #00d4aa;
+    }
+    
+    * {
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: 'Inter', sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      min-height: 100vh;
+      margin: 0;
+    }
+    
+    .bg-pattern {
+      position: fixed;
+      inset: 0;
+      background-image: 
+        linear-gradient(var(--bg) 1px, transparent 1px),
+        linear-gradient(90deg, var(--bg) 1px, transparent 1px);
+      background-size: 60px 60px;
+      opacity: 0.03;
+      pointer-events: none;
+      z-index: 0;
+    }
+    
+    .app-wrapper {
+      position: relative;
+      z-index: 1;
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+    
+    h1 {
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    
+    h2 {
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+    
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+    
+    /* Cards */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+    
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 20px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    
+    .card-header h3 {
+      font-weight: 600;
+      margin: 0;
+    }
+    
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      font-weight: 500;
+      cursor: pointer;
+      border: none;
+      transition: all 0.2s ease;
+    }
+    
+    .btn-primary {
+      background: var(--accent);
+      color: var(--bg);
+    }
+    
+    .btn-primary:hover {
+      background: #00f0c2;
+      transform: translateY(-1px);
+    }
+    
+    .btn-secondary {
+      background: var(--bg-subtle);
+      color: var(--fg);
+    }
+    
+    .btn-secondary:hover {
+      background: var(--border);
+    }
+    
+    .btn-small {
+      padding: 6px 12px;
+      font-size: 0.8rem;
+    }
+    
+    /* Inputs */
+    .input-field {
+      width: 100%;
+      padding: 12px 16px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--fg);
+      font-size: 0.9rem;
+      transition: border-color 0.2s;
+    }
+    
+    .input-field:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    
+    .input-field::placeholder {
+      color: var(--muted);
+    }
+    
+    /* Select */
+    .select-field {
+      appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M2 5l6 6 6-6' stroke='%236b6b80' stroke-width='2'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-right: 12px;
+      background-size: 16px;
+      padding-right: 32px;
+    }
+    
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 20px;
+    }
+    
+    .tab {
+      padding: 10px 20px;
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+      border-radius: 8px 8px 0 0;
+      transition: color 0.2s;
+    }
+    
+    .tab.active {
+      color: var(--fg);
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-bottom: 1px solid var(--card);
+    }
+    
+    .tab-content {
+      display: none;
+    }
+    
+    .tab-content.active {
+      display: block;
+    }
+    
+    /* Policy chips */
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 8px;
+      background: var(--accent-dim);
+      color: var(--accent);
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 500;
+      margin-right: 4px;
+      margin-bottom: 4px;
+    }
+    
+    .chip.error { background: rgba(255, 71, 87, 0.15); color: var(--error); }
+    .chip.warning { background: rgba(255, 165, 2, 0.15); color: var(--warning); }
+    .chip.success { background: rgba(0, 212, 170, 0.15); color: var(--success); }
+    
+    /* Conflict list */
+    .conflict-item {
+      padding: 12px 16px;
+      background: var(--bg-subtle);
+      border-radius: 8px;
+      margin-bottom: 8px;
+      border-left: 3px solid var(--border);
+    }
+    
+    .conflict-item.error { border-left-color: var(--error); }
+    .conflict-item.warning { border-left-color: var(--warning); }
+    .conflict-item.success { border-left-color: var(--success); }
+    
+    .conflict-severity {
+      display: inline-flex;
+      padding: 2px 6px;
+      background: var(--bg-subtle);
+      border-radius: 4px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      margin-left: 8px;
+    }
+    
+    .conflict-severity.error { background: var(--error); color: white; }
+    .conflict-severity.warning { background: var(--warning); color: var(--bg); }
+    .conflict-severity.success { background: var(--success); color: var(--bg); }
+    
+    /* Status badges */
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 8px;
+      background: var(--accent-dim);
+      color: var(--accent);
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 500;
+    }
+    
+    .status-badge.valid { background: rgba(0, 212, 170, 0.15); color: var(--success); }
+    .status-badge.invalid { background: rgba(255, 71, 87, 0.15); color: var(--error); }
+    
+    /* Loading */
+    .loading {
+      opacity: 0.6;
+      pointer-events: none;
+    }
+    
+    /* Responsive */
+    @media (max-width: 640px) {
+      .app-wrapper {
+        padding: 12px;
+      }
+      
+      .card {
+        padding: 16px;
+      }
+      
+      .conflict-item {
+        font-size: 0.85rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <!-- Background pattern -->
+  <div class="bg-pattern"></div>
+  
+  <div class="app-wrapper">
+    <h1>ATLAS Scheduler</h1>
+    <p class="subtitle">Policy-driven weekly schedule generator</p>
+    
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-tab="generate">Generate Schedule</button>
+      <button class="tab" data-tab="validate">Validate Policies</button>
+      <button class="tab" data-tab="admin">Admin Config</button>
+    </div>
+    
+    <!-- Generate Schedule Tab -->
+    <div id="tab-generate" class="tab-content active">
+      <div class="card">
+        <div class="card-header">
+          <h3>Generate Weekly Schedule</h3>
+          <button class="btn btn-small" onclick="loadDemoSubjects()">Load Demo Subjects</button>
+        </div>
+        
+        <div class="mb-4">
+          <label class="text-sm text-muted mb-2 block">Subjects will be generated based on ATLAS policies:</label>
+          <ul class="text-sm text-muted space-y-1">
+            <li>Policy 1: Admin-configurable meetings per week (4, 5, or other)</li>
+            <li>Policy 2: Consistent periods Mon-Thu for same pattern</li>
+            <li>Policy 3: Split/rotation schedules mid-week</li>
+            <li>Policy 4: Friday contiguous blocks + HGP</li>
+            <li>Policy 5: HGP per grade level (flexible, not fixed)</li>
+            <li>Policy 6: JHS subjects CRUD per term</li>
+            <li>Policy 7: SHS subjects term-specific/manual</li>
+          </ul>
+        </div>
+        
+        <button class="btn btn-primary w-full" onclick="generateSchedule()">
+          Generate Schedule
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M5 12h14M12 5l7 7-7 7"/>
+          </svg>
+        </button>
+      </div>
+      
+      <div id="generate-result" class="card" style="display: none;"></div>
+    </div>
+    
+    <!-- Validate Policies Tab -->
+    <div id="tab-validate" class="tab-content">
+      <div class="card">
+        <div class="card-header">
+          <h3>Validate All 7 Policies</h3>
+          <select class="input-field select-field" id="working-term">
+            <option value="1st">1st Term</option>
+            <option value="2nd">2nd Term</option>
+            <option value="3rd">3rd Term</option>
+            <option value="4th">4th Term</option>
+          </select>
+        </div>
+        
+        <div class="mb-4">
+          <button class="btn btn-secondary w-full" onclick="validatePolicies()">Validate Policies</button>
+        </div>
+        
+        <div id="validate-result" class="card" style="display: none;">
+          <div class="grid grid-cols-2 gap-3 mb-4" style="max-width: 100%;">
+            <div>
+              <div class="text-xs text-muted mb-1">Errors</div>
+              <div id="validate-errors" class="text-2xl font-bold text-error"></div>
+            </div>
+            <div>
+              <div class="text-xs text-muted mb-1">Warnings</div>
+              <div id="validate-warnings" class="text-2xl font-bold text-warning"></div>
+            </div>
+            <div>
+              <div class="text-xs text-muted mb-1">Info</div>
+              <div id="validate-info" class="text-2xl font-bold"></div>
+            </div>
+            <div>
+              <div class="text-xs text-muted mb-1">Total</div>
+              <div id="validate-total" class="text-2xl font-bold"></div>
+            </div>
+          </div>
+          
+          <div class="grid grid-cols-2 gap-2" style="max-width: 100%;">
+            <div>
+              <div class="text-xs text-muted mb-1">Policy 1 (Meetings)</div>
+              <div id="policy1-status" class="status-badge"></div>
+            </div>
+            <div>
+              <div class="text-xs text-muted mb-1">Policy 2 (Mon-Thu Periods)</div>
+              <div id="policy2-status" class="status-badge"></div>
+            </div>
+            <div>
+              <div class="text-xs text-muted mb-1">Policy 3 (Split/Rotation)</div>
+              <div id="policy3-status" class="status-badge"></div>
+            </div>
+            <div>
+              <div class="text-xs text-muted mb-1">Policy 4 (Friday)</div>
+              <div id="policy4-status" class="status-badge"></div>
+            </div>
+          </div>
+          
+          <div class="grid grid-cols-3 gap-2" style="max-width: 100%;">
+            <div>
+              <div class="text-xs text-muted mb-1">Policy 5 (HGP)</div>
+              <div id="policy5-status" class="status-badge"></div>
+            </div>
+            <div>
+              <div class="text-xs text-muted mb-1">Policy 6 (JHS CRUD)</div>
+              <div id="policy6-status" class="status-badge"></div>
+            </div>
+            <div>
+              <div class="text-xs text-muted mb-1">Policy 7 (SHS Term)</div>
+              <div id="policy7-status" class="status-badge"></div>
+            </div>
+          </div>
+          
+          <div id="conflict-list" class="card" style="display: none; margin-top: 20px; max-height: 300px; overflow-y: auto;">
+            <div class="card-header">
+              <h3>Policy Conflicts <span id="conflict-count">0</span></h3>
+              <button class="btn btn-small btn-secondary" onclick="copyConflicts()">Copy</button>
+            </div>
+            <div class="h-64 overflow-y-auto space-y-2">
+              <!-- Conflicts will be inserted here -->
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    
+    <!-- Admin Config Tab -->
+    <div id="tab-admin" class="tab-content">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+        <div class="card">
+          <div class="card-header">
+            <h3>Policy 1: Meetings/Week</h3>
+          </div>
+          <div>
+            <label class="text-sm text-muted mb-1 block">Select Subject</label>
+            <select class="input-field select-field" id="admin-subject">
+              <!-- Options loaded dynamically -->
+            </select>
+            <input class="input-field input-field" id="admin-meetings" type="number" placeholder="4, 5, or other" min="1" max="12">
+            <button class="btn btn-primary w-full mt-3" onclick="setWeeklyMeetings()">Set Meetings</button>
+          </div>
+        </div>
+        
+        <div class="card">
+          <div class="card-header">
+            <h3>Policy 6: JHS CRUD</h3>
+          </div>
+          <div>
+            <label class="text-sm text-muted mb-1 block">JHS Subject Management</label>
+            <p class text-sm text-muted">Grade 7-10 subjects, Admin configurable meetings, CRUD operable</p>
+            <button class="btn btn-sm btn-secondary w-full mt-2" onclick="testJHSCRUD()">Test JHS Validation</button>
+          </div>
+        </div>
+        
+        <div class="card">
+          <div class="card-header">
+            <h3>Policy 7: SHS Term</h3>
+          </div>
+          <div>
+            <label class="text-sm text-muted mb-1 block">Select Term</label>
+            <select class="input-field select-field" id="shs-term">
+              <option value="1st">1st Term</option>
+              <option value="2nd">2nd Term</option>
+              <option value="3rd">3rd Term</option>
+              <option value="4th">4th Term</option>
+            </select>
+            <button class="btn btn-sm btn-secondary w-full mt-2" onclick="testSHSTerm()">Test SHS Term Validation</button>
+          </div>
+        </div>
+      </div>
+      
+      <div class="card">
+        <div class="card-header">
+          <h3>Scheduler Configuration</h3>
+        </div>
+        <div>
+          <label class="text-sm text-muted mb-1 block">Consistent Periods Mon-Thu</label>
+          <select class="input-field select-field" id="consistent-periods">
+            <option value="true">Enabled</option>
+            <option value="false">Disabled</option>
+          </select>
+          <label class="text-sm text-muted mb-2 block">Friday Contiguous Blocks</label>
+          <select class="input-field select-field" id="friday-blocks">
+            <option value="true">Enabled</option>
+            <option value="false">Disabled</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // API base URL
+    const API_BASE = '/api';
+    
+    // Tab switching
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+        
+        tab.classList.add('active');
+        document.getElementById(`tab-${tab.dataset.tab}`).classList.add('active');
+      });
+    });
+    
+    // Load demo subjects
+    async function loadDemoSubjects() {
+      try {
+        const res = await fetch(`${API_BASE}/policies/status?subjects=${encodeURIComponent(JSON.stringify(demoSubjects))}`);
+        const data = await res.json();
+        showGenerateResult(data);
+      } catch (e) {
+        showError('Failed to load demo subjects');
+      }
+    }
+    
+    // Demo subjects based on the scheduler implementation
+    const demoSubjects = [
+      // JHS Grade 7
+      { id: "s1", code: "ENG7", name: "English 7", type: "CORE", schoolLevel: "JHS", gradeLevel: 7, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 4, weeklyMeetings: 4, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday"], isFridayOnly: false, isHGP: false },
+      { id: "s2", code: "MATH7", name: "Math 7", type: "CORE", schoolLevel: "JHS", gradeLevel: 7, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 4, weeklyMeetings: 4, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday"], isFridayOnly: false, isHGP: false },
+      { id: "s3", code: "TLE7", name: "TLE 7", type: "CORE", schoolLevel: "JHS", gradeLevel: 7, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 4, weeklyMeetings: 4, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday"], isFridayOnly: false, isHGP: false },
+      { id: "s4", code: "ESP7", name: "ESP 7", type: "CORE", schoolLevel: "JHS", gradeLevel: 7, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 4, weeklyMeetings: 4, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday"], isFridayOnly: false, isHGP: false },
+      // JHS Grade 8
+      { id: "s5", code: "ENG8", name: "English 8", type: "CORE", schoolLevel: "JHS", gradeLevel: 8, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 4, weeklyMeetings: 4, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday"], isFridayOnly: false, isHGP: false },
+      { id: "s6", code: "MATH8", name: "Math 8", type: "CORE", schoolLevel: "JHS", gradeLevel: 8, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 4, weeklyMeetings: 4, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday"], isFridayOnly: false, isHGP: false },
+      // JHS Grade 9
+      { id: "s7", code: "ESP9", name: "ESP 9", type: "CORE", schoolLevel: "JHS", gradeLevel: 9, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 4, weeklyMeetings: 4, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday"], isFridayOnly: false, isHGP: false },
+      { id: "s8", code: "TLE9", name: "TLE 9", type: "CORE", schoolLevel: "JHS", gradeLevel: 9, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 4, weeklyMeetings: 4, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday"], isFridayOnly: false, isHGP: false },
+      // JHS Grade 10
+      { id: "s9", code: "MATH10", name: "Math 10", type: "CORE", schoolLevel: "JHS", gradeLevel: 10, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 4, weeklyMeetings: 4, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday"], isFridayOnly: false, isHGP: false },
+      { id: "s10", code: "SCI10", name: "Science 10", type: "CORE", schoolLevel: "JHS", gradeLevel: 10, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 4, weeklyMeetings: 4, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday"], isFridayOnly: false, isHGP: false },
+      // SHS Grade 11
+      { id: "s11", code: "STEM11", name: "STEM 11", type: "SPECIALIZED", schoolLevel: "SHS", gradeLevel: 11, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 5, weeklyMeetings: 5, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], isFridayOnly: false, isHGP: false },
+      { id: "s12", code: "HUMSS11", name: "HUMSS 11", type: "SPECIALIZED", schoolLevel: "SHS", gradeLevel: 11, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 5, weeklyMeetings: 5, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], isFridayOnly: false, isHGP: false },
+      // SHS Grade 12
+      { id: "s13", code: "STEM12", name: "STEM 12", type: "SPECIALIZED", schoolLevel: "SHS", gradeLevel: 12, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 5, weeklyMeetings: 5, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], isFridayOnly: false, isHGP: false },
+      { id: "s14", code: "ABM12", name: "ABM 12", type: "SPECIALIZED", schoolLevel: "SHS", gradeLevel: 12, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 5, weeklyMeetings: 5, preferredDays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"], isFridayOnly: false, isHGP: false },
+      // Friday-only subjects
+      { id: "s15", code: "TLE-FRI", name: "TLE Friday Block", type: "CORE", schoolLevel: "JHS", gradeLevel: 7, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 2, weeklyMeetings: 2, preferredDays: ["Friday"], isFridayOnly: true, isHGP: false },
+      { id: "s16", code: "ESP-FRI", name: "ESP Friday Block", type: "CORE", schoolLevel: "JHS", gradeLevel: 7, term: "1st", schoolYear: "2026-2027", units: 10, hoursPerWeek: 2, weeklyMeetings: 2, preferredDays: ["Friday"], isFridayOnly: true, isHGP: false },
+      // HGP subjects
+      { id: "s17", code: "HGP7", name: "HGP 7", type: "CORE", schoolLevel: "JHS", gradeLevel: 7, term: "1st", schoolYear: "2026-2027", units: 5, hoursPerWeek: 1, weeklyMeetings: 1, preferredDays: ["Friday"], isFridayOnly: true, isHGP: true, hgpGradeLevel: 7 },
+      { id: "s18", code: "HGP8", name: "HGP 8", type: "CORE", schoolLevel: "JHS", gradeLevel: 8, term: "1st", schoolYear: "2026-2027", units: 5, hoursPerWeek: 1, weeklyMeetings: 1, preferredDays: ["Friday"], isFridayOnly: true, isHGP: true, hgpGradeLevel: 8 }
+    ];
+    
+    // Generate schedule
+    async function generateSchedule() {
+      const select = document.getElementById('working-term');
+      const term = select ? select.value : '1st';
+      
+      showLoading(true);
+      
+      try {
+        const res = await fetch(`${API_BASE}/schedule/generate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ subjects: demoSubjects })
+        });
+        const data = await res.json();
+        showGenerateResult(data);
+      } catch (e) {
+        showError('Schedule generation failed');
+      } finally {
+        showLoading(false);
+      }
+    }
+    
+    // Validate policies
+    async function validatePolicies() {
+      const term = document.getElementById('working-term')?.value || '1st';
+      
+      showLoading(true);
+      
+      try {
+        const res = await fetch(`${API_BASE}/subjects/validate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ 
+            subjects: demoSubjects, 
+            workingTerm: term 
+          })
+        });
+        const data = await res.json();
+        showValidateResult(data);
+      } catch (e) {
+        showError('Validation failed');
+      } finally {
+        showLoading(false);
+      }
+    }
+    
+    // Show generate result
+    function showGenerateResult(data) {
+      const resultDiv = document.getElementById('generate-result');
+      const success = data.success;
+      
+      if (success) {
+        const schedule = data.schedule;
+        let html = `<h4>Schedule Generated Successfully</h4>`;
+        
+        // Day schedules
+        html += `<p class="text-sm text-muted mb-3">Day Schedules:</p>`;
+        const dayNames = { 'Monday': 'Mon', 'Tuesday': 'Tue', 'Wednesday': 'Wed', 'Thursday': 'Thu', 'Friday': 'Fri' };
+        
+        for (const daySchedule of schedule.daySchedules) {
+          const dayName = dayNames[daySchedule.day] || daySchedule.day;
+          const periods = Array.from(daySchedule.periods.entries())
+            .sort((a, b) => a[0] - b[0])
+            .map(([period, assigned]) => {
+              const subjName = assigned.subject ? assigned.subject.name : '—';
+              return `P${period}: ${subjName}`;
+            });
+          
+          html += `<div class="text-sm mt-2"><strong>${dayName}:</strong> ${periods.join(' | ')}</div>`;
+        }
+        
+        // HGP schedules
+        if (schedule.hgpSchedules && schedule.hgpSchedules.length > 0) {
+          html += `<p class="text-sm text-muted mt-3">HGP Schedules:</p>`;
+          for (const hgp of schedule.hgpSchedules) {
+            html += `<div class="text-sm mt-1"><strong>Grade ${hgp.gradeLevel}:</strong> Friday Period ${hgp.period} - ${hgp.teacher.name}</div>`;
+          }
+        }
+        
+        resultDiv.innerHTML = html;
+        resultDiv.style.display = 'block';
+      } else {
+        resultDiv.innerHTML = `<p class="text-error">Schedule generation failed: ${data.error || 'Unknown error'}</p>`;
+        resultDiv.style.display = 'block';
+      }
+    }
+    
+    // Show validate result
+    function showValidateResult(data) {
+      const resultDiv = document.getElementById('validate-result');
+      
+      // Update status counts
+      document.getElementById('validate-errors').textContent = data.totalConflicts > 0 ? data.totalConflicts : '0';
+      document.getElementById('validate-warnings').textContent = data.errors > 0 ? data.errors : '0'; // Note: API returns different structure
+      document.getElementById('validate-info').textContent = data.info > 0 ? data.info : '0';
+      document.getElementById('validate-total').textContent = data.totalConflicts;
+      
+      // Policy status badges
+      const policyStatuses = data.policyCompliance;
+      const badges = [
+        { id: 'policy1-status', key: 'policy1', text: 'Meetings' },
+        { id: 'policy2-status', key: 'policy2', text: 'Mon-Thu' },
+        { id: 'policy3-status', key: 'policy3', text: 'Split' },
+        { id: 'policy4-status', key: 'policy4', text: 'Friday' },
+        { id: 'policy5-status', key: 'policy5', text: 'HGP' },
+        { id: 'policy6-status', key: 'policy6', text: 'JHS' },
+        { id: 'policy7-status', key: 'policy7', text: 'SHS' }
+      ];
+      
+      badges.forEach(badge => {
+        const statusDiv = document.getElementById(badge.id);
+        if (policyStatuses[badge.key]) {
+          statusDiv.innerHTML = `<span class="chip success">${badge.text}: Valid</span>`;
+        } else {
+          statusDiv.innerHTML = `<span class="chip error">${badge.text}: Invalid</span>`;
+        }
+      });
+      
+      // Show conflict list
+      const conflictList = document.getElementById('conflict-list');
+      const conflictCountDiv = document.getElementById('conflict-count');
+      
+      if (data.conflictDetails && data.conflictDetails.length > 0) {
+        conflictList.style.display = 'block';
+        conflictCountDiv.textContent = data.conflictDetails.length;
+        
+        const conflictsContainer = conflictList.querySelector('.space-y-2');
+        conflictsContainer.innerHTML = '';
+        
+        for (const conflict of data.conflictDetails) {
+          const severityClass = `conflict-item ${conflict.severity.toLowerCase()}`;
+          const severityBadge = `<span class="conflict-severity ${conflict.severity.toLowerCase()}">${conflict.severity}</span>`;
+          
+          const conflictHTML = `
+            <div class="${severityClass}">
+              <div><strong>${conflict.description}</strong></div>
+              ${conflict.suggestedSolution ? `<div class="text-xs text-muted mt-1">${conflict.suggestedSolution}</div>` : ''}
+            </div>
+          `;
+          
+          conflictsContainer.insertAdjacentHTML('beforeend', conflictHTML);
+        }
+      } else {
+        conflictList.style.display = 'none';
+        conflictCountDiv.textContent = '0';
+      }
+      
+      resultDiv.style.display = 'block';
+    }
+    
+    // Set weekly meetings
+    async function setWeeklyMeetings() {
+      const subjectSelect = document.getElementById('admin-subject');
+      const meetingInput = document.getElementById('admin-meetings');
+      
+      const subjectId = subjectSelect ? subjectSelect.value : null;
+      const meetingCount = meetingInput ? parseInt(meetingInput.value) : null;
+      
+      if (!subjectId || !meetingCount) {
+        showError('Please select a subject and enter a meeting count');
+        return;
+      }
+      
+      showLoading(true);
+      
+      try {
+        const res = await fetch(`${API_BASE}/admin/meetings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ subjectId, meetingCount })
+        });
+        const data = await res.json();
+        showAdminResult(data);
+      } catch (e) {
+        showError('Failed to set meetings');
+      } finally {
+        showLoading(false);
+      }
+    }
+    
+    // Show admin result
+    function showAdminResult(data) {
+      const resultDiv = document.getElementById('generate-result'); // Reuse
+      if (data.success) {
+        resultDiv.innerHTML = `<p class="text-success">✓ ${data.message}</p>`;
+        resultDiv.style.display = 'block';
+        // Refresh subject dropdown
+        loadAdminSubjects();
+      } else {
+        resultDiv.innerHTML = `<p class="text-error">✗ ${data.error || data.details || 'Unknown error'}</p>`;
+        resultDiv.style.display = 'block';
+      }
+    }
+    
+    // Load admin subjects
+    async function loadAdminSubjects() {
+      try {
+        const res = await fetch(`${API_BASE}/admin/config`);
+        const data = await res.json();
+        const subjectSelect = document.getElementById('admin-subject');
+        
+        if (subjectSelect) {
+          subjectSelect.innerHTML = '<option value="">-- Select Subject --</option>';
+          
+          // In a real app, we'd have subjects stored. For demo, add some.
+          const demoIds = ['s1', 's2', 's3', 's11', 's15', 's17'];
+          for (const id of demoIds) {
+            const opt = document.createElement('option');
+            opt.value = id;
+            opt.textContent = `Subject ${id}`;
+            subjectSelect.appendChild(opt);
+          }
+        }
+      } catch (e) {
+        // Ignore errors
+      }
+    }
+    
+    // Test JHS CRUD
+    async function testJHSCRUD() {
+      const term = document.getElementById('working-term')?.value || '1st';
+      
+      showLoading(true);
+      
+      try {
+        const res = await fetch(`${API_BASE}/policies/status?subjects=${encodeURIComponent(JSON.stringify(demoSubjects.slice(0, 10)))}&workingTerm=${term}`);
+        const data = await res.json();
+        showValidateResult(data);
+      } catch (e) {
+        showError('JHS test failed');
+      } finally {
+        showLoading(false);
+      }
+    }
+    
+    // Test SHS term
+    async function testSHSTerm() {
+      const term = document.getElementById('working-term')?.value || '1st';
+      
+      showLoading(true);
+      
+      try {
+        // Filter SHS subjects
+        const shsSubjects = demoSubjects.filter(s => s.schoolLevel === 'SHS');
+        const res = await fetch(`${API_BASE}/subjects/validate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ 
+            subjects: shsSubjects, 
+            workingTerm: term 
+          })
+        });
+        const data = await res.json();
+        showValidateResult(data);
+      } catch (e) {
+        showError('SHS test failed');
+      } finally {
+        showLoading(false);
+      }
+    }
+    
+    // Utility functions
+    function showLoading(loading) {
+      // Simple loading state - toggle disabled states
+      const buttons = document.querySelectorAll('button[type="submit"], button.onclick');
+      buttons.forEach(btn => {
+        if (loading) btn.classList.add('loading');
+        else btn.classList.remove('loading');
+      });
+    }
+    
+    function showError(message) {
+      alert(`Error: ${message}`);
+    }
+    
+    // Initialize
+    loadAdminSubjects();
+    
+    // Make demoSubjects available globally
+    window.demoSubjects = demoSubjects;
+  </script>
+</body>
+</html>

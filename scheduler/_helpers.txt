@@ -1,0 +1,77 @@
+/** ========== SCHEDULE HELPERS ========== */
+const AREA_RULES = [
+  { area: 'English', test: /english|\beng\b/i },
+  { area: 'Mathematics', test: /math/i },
+  { area: 'Science', test: /science|\bsci\b|stem|physics|chemistry|biology/i },
+  { area: 'Filipino', test: /filipino|komunikasyon|pagbasa/i },
+  { area: 'Araling Panlipunan', test: /araling|\bap\b|ucsp|social/i },
+  { area: 'Edukasyon sa Pagpapakatao', test: /\besp\b|edukasyon|pagpapakatao|values/i },
+  { area: 'Technology and Livelihood Education', test: /\btle\b|livelihood|techpro|industrial/i },
+  { area: 'MAPEH', test: /mapeh|\bmusic\b|\barts\b|physical|health|\bpe\b/i },
+  { area: 'Homeroom Guidance', test: /\bhgp\b|homeroom|guidance/i },
+  { area: 'Research', test: /research|practical/i }
+]
+
+function parseTimeToMinutes(value) {
+  const match = String(value || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i)
+  if (!match) return null
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
+  if (hours < 1 || hours > 12 || minutes > 59) return null
+  let total = (hours % 12) * 60 + minutes
+  if (/pm/i.test(match[3])) total += 12 * 60
+  return total
+}
+
+function formatMinutes(total) {
+  const normalized = ((total % 1440) + 1440) % 1440
+  const hours24 = Math.floor(normalized / 60)
+  const minutes = normalized % 60
+  const suffix = hours24 >= 12 ? 'PM' : 'AM'
+  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12
+  return hours12 + ':' + String(minutes).padStart(2, '0') + ' ' + suffix
+}
+
+function buildBellSchedule(startTime) {
+  const parsed = parseTimeToMinutes(startTime)
+  const origin = parsed == null ? 7 * 60 : parsed
+  return [
+    { period: 1, offset: 0, minutes: 60 },
+    { period: 2, offset: 60, minutes: 60 },
+    { period: 3, offset: 120, minutes: 60 },
+    { break: true, label: 'Morning Break', offset: 180, minutes: 20 },
+    { period: 4, offset: 200, minutes: 60 },
+    { period: 5, offset: 260, minutes: 60 },
+    { break: true, label: 'Lunch Break', offset: 320, minutes: 40 },
+    { period: 6, offset: 360, minutes: 60 },
+    { period: 7, offset: 420, minutes: 60 },
+    { break: true, label: 'Afternoon Break', offset: 480, minutes: 15 },
+    { period: 8, offset: 495, minutes: 60, openTime: true }
+  ].map(row => {
+    const start = origin + row.offset
+    return {
+      period: row.period == null ? null : row.period,
+      label: row.break ? row.label : null,
+      break: Boolean(row.break),
+      openTime: Boolean(row.openTime),
+      start: formatMinutes(start),
+      end: formatMinutes(start + row.minutes),
+      minutes: row.minutes
+    }
+  })
+}
+
+function subjectAreaName(subject) {
+  const text = String((subject && (subject.name + ' ' + subject.code)) || '')
+  const rule = AREA_RULES.find(item => item.test.test(text))
+  return rule ? rule.area : text
+}
+
+function areaMatches(teacherArea, subjectArea) {
+  const teacher = String(teacherArea || '').toLowerCase().trim()
+  const subject = String(subjectArea || '').toLowerCase().trim()
+  if (!teacher || !subject) return false
+  if (teacher === subject || teacher.includes(subject) || subject.includes(teacher)) return true
+  const rule = AREA_RULES.find(item => item.area.toLowerCase() === subject)
+  return Boolean(rule && rule.test.test(teacher))
+}

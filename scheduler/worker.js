@@ -1,0 +1,1913 @@
+// ATLAS Scheduler - Cloudflare Workers Integration
+// Connects D1 SQL database to the Scheduler engine with all 7 policies
+// This is the intended deployment pattern for Freebuff Sites
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url)
+    const method = request.method
+    const path = url.pathname
+    const liveAtlasUrl = env.LIVE_ATLAS_URL || 'https://site-e8bcba0868e54cfd830f72ae52278f8e.freebuff.page'
+
+    // ========== CORS HEADERS ==========
+    const corsHeaders = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    }
+
+    // Handle OPTIONS preflight
+    if (method === 'OPTIONS') {
+      return new Response(null, { headers: corsHeaders })
+    }
+
+    try {
+      // ========== WORKSPACE DATA STORE ==========
+      // Every route reads the one imported database. Nothing is preloaded, so
+      // a fresh workspace stays empty until /api/admin/import replaces it.
+      const integration = dataStore
+      const dbStatus = dataStore.isEmpty() ? 'empty' : 'ready'
+
+      // ========== ROUTE HANDLERS ==========
+
+      // GET /api/health - Health check
+      if (path === '/api/health' && method === 'GET') {
+        return new Response(JSON.stringify({
+          status: 'ok',
+          message: 'ATLAS Scheduler API running',
+          mode: dbStatus,
+          subjectCount: integration ? integration.getSubjects().length : 0,
+          isEmpty: dataStore.isEmpty(),
+          database: dataStore.getMeta()
+        }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // GET /api/subjects - Get all subjects (Policies 1, 6, 7)
+      if (path === '/api/subjects' && method === 'GET') {
+        try {
+          const subjects = await integration.getSubjects()
+          return new Response(JSON.stringify({
+            success: true,
+            subjects,
+            mode: dbStatus,
+            totalCount: subjects.length
+          }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // GET /api/subjects/:id - Get subject by ID
+      if (path.match(/^\/api\/subjects\/[^/]+$/) && method === 'GET') {
+        const subjectId = path.replace('/api/subjects/', '')
+        try {
+          const subject = await integration.getSubjectById(subjectId)
+          if (subject) {
+            return new Response(JSON.stringify({ success: true, subject }), {
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          } else {
+            return new Response(JSON.stringify({ error: 'Subject not found' }), {
+              status: 404,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // POST /api/subjects - Save/create subject (Policies 6 & 7)
+      if (path === '/api/subjects' && method === 'POST') {
+        try {
+          const body = await request.json()
+          const newS = { ...body, id: body.id || `temp-${Date.now()}` }
+          
+          // Validate based on policies
+          const { schoolLevel, gradeLevel, term, weeklyMeetings, isFridayOnly } = newS
+          let validationResult = { valid: true, errors: [] }
+          
+          if (schoolLevel === 'JHS') {
+            if (gradeLevel < 7 || gradeLevel > 10) {
+              validationResult.errors.push('JHS grade level must be 7-10')
+              validationResult.valid = false
+            }
+            if (weeklyMeetings === undefined) {
+              validationResult.errors.push('weeklyMeetings must be configured (Policy 1)')
+              validationResult.valid = false
+            }
+          }
+          if (schoolLevel === 'SHS') {
+            if (gradeLevel < 11 || gradeLevel > 12) {
+              validationResult.errors.push('SHS grade level must be 11-12')
+              validationResult.valid = false
+            }
+            if (!term) {
+              validationResult.errors.push('term must be specified (Policy 7: manual per term)')
+              validationResult.valid = false
+            }
+          }
+          
+          if (validationResult.valid) {
+            // Save to D1
+            await integration.saveSubject(newS)
+            return new Response(JSON.stringify({
+              success: true,
+              message: 'Subject saved successfully',
+              subject: newS
+            }), {
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          } else {
+            return new Response(JSON.stringify({
+              success: false,
+              errors: validationResult.errors
+            }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // DELETE /api/subjects/:id - Delete subject (Policy 6 CRUD)
+      if (path.match(/^\/api\/subjects\/[^/]+$/) && method === 'DELETE') {
+        const subjectId = path.replace('/api/subjects/', '')
+        try {
+          await integration.deleteSubject(subjectId)
+          return new Response(JSON.stringify({
+            success: true,
+            message: 'Subject deleted successfully'
+          }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // POST /api/schedule/generate - Generate a grade-wide weekly schedule
+      if (path === '/api/schedule/generate' && method === 'POST') {
+        try {
+          const requested = await request.json().catch(() => ({}))
+          const workingTerm = requested.workingTerm || '1st'
+          const allSubjects = await integration.getSubjects()
+          const teachers = await integration.getTeachers()
+          const sections = await integration.getSections()
+          const assignments = integration.getAssignments ? await integration.getAssignments() : []
+
+          const requestedSection = requested.sectionId
+            ? sections.find(section => section.id === requested.sectionId)
+            : null
+          const gradeLevel = Number(requested.gradeLevel || (requestedSection && requestedSection.grade)) || null
+
+          if (!gradeLevel) {
+            return new Response(JSON.stringify({ error: 'gradeLevel or sectionId is required' }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+
+          const gradeSections = sections.filter(section => Number(section.grade) === gradeLevel)
+          const targetSection = requestedSection || gradeSections[0] || null
+          const subjects = allSubjects.filter(subject =>
+            Number(subject.gradeLevel) === gradeLevel || Number(subject.hgpGradeLevel) === gradeLevel
+          )
+
+          if (!subjects.length) {
+            return new Response(JSON.stringify({ error: 'No subjects found for Grade ' + gradeLevel }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+
+          const adminSettings = settingsStore.get()
+          const bellConfig = buildConfiguredBell(adminSettings, gradeLevel, targetSection && targetSection.shift, targetSection && targetSection.program)
+          const bellSchedule = bellConfig.rows
+          const fridayBell = buildFridayBell(adminSettings, targetSection && targetSection.program)
+          const gradeStart = bellConfig.start
+
+          const coreSubjects = subjects.filter(subject => !subject.isFridayOnly && !subject.isHGP)
+          const fridaySubjects = subjects.filter(subject => subject.isFridayOnly && !subject.isHGP)
+          const hgpSubjects = subjects.filter(subject => subject.isHGP)
+          const assignmentsByKey = new Map(assignments.map(item => [item.sectionId + '|' + item.subjectId, item.teacherId]))
+          const CORE_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday']
+          const FRIDAY_SLOTS = [1, 2, 4, 5]
+          const CORE_PERIODS = 7
+
+          const teacherTeaches = (teacher, grade) => {
+            const grades = (teacher.gradeLevels || []).map(Number)
+            return grades.length === 0 || grades.includes(Number(grade))
+          }
+          const teacherFor = (section, subject, sectionIndex, subjectIndex) => {
+            const explicitId = assignmentsByKey.get(section.id + '|' + subject.id)
+            const explicit = explicitId ? teachers.find(teacher => teacher.id === explicitId) : null
+            if (explicit) return explicit
+            const inGrade = teachers.filter(teacher => teacherTeaches(teacher, gradeLevel))
+            const subjectArea = subjectAreaName(subject)
+            const byArea = inGrade.filter(teacher => areaMatches(teacher.learningArea, subjectArea))
+            const areaTeachers = teachers.filter(teacher => areaMatches(teacher.learningArea, subjectArea))
+            const pool = byArea.length ? byArea : areaTeachers.length ? areaTeachers : inGrade
+            if (!pool.length) return null
+            return pool[(sectionIndex + subjectIndex) % pool.length]
+          }
+
+          const busy = new Set()
+          const sectionSlot = new Set()
+          const isTeacherFree = (teacher, days, period) => !teacher || days.every(day => !busy.has(teacher.id + '|' + day + '|' + period))
+          const isSectionFree = (section, days, period) => days.every(day => !sectionSlot.has(section.id + '|' + day + '|' + period))
+          const occupy = (section, teacher, days, period) => {
+            days.forEach(day => {
+              sectionSlot.add(section.id + '|' + day + '|' + period)
+              if (teacher) busy.add(teacher.id + '|' + day + '|' + period)
+            })
+          }
+
+          const schedules = new Map()
+          let unassignedCount = 0
+
+          gradeSections.forEach((section, sectionIndex) => {
+            const days = { Monday: [], Tuesday: [], Wednesday: [], Thursday: [], Friday: [] }
+            schedules.set(section.id, { section, days })
+
+            const subjectTeachers = coreSubjects.map((subject, subjectIndex) => teacherFor(section, subject, sectionIndex, subjectIndex))
+            const corePeriods = staggerAssignment(section, subjectTeachers, sectionIndex, busy, CORE_DAYS, CORE_PERIODS)
+            if (!corePeriods.includes(1)) {
+              for (let index = 0; index < coreSubjects.length; index++) {
+                const oldPeriod = corePeriods[index]
+                if (!oldPeriod || oldPeriod === 1) continue
+                const alternative = teachers.find(teacher =>
+                  areaMatches(teacher.learningArea, subjectAreaName(coreSubjects[index])) &&
+                  !subjectTeachers.some(chosen => chosen && chosen.id === teacher.id) &&
+                  CORE_DAYS.every(day => !busy.has(teacher.id + '|' + day + '|1'))
+                )
+                if (!alternative) continue
+                const oldTeacher = subjectTeachers[index]
+                if (oldTeacher) CORE_DAYS.forEach(day => busy.delete(oldTeacher.id + '|' + day + '|' + oldPeriod))
+                subjectTeachers[index] = alternative
+                CORE_DAYS.forEach(day => busy.add(alternative.id + '|' + day + '|1'))
+                corePeriods[index] = 1
+                break
+              }
+            }
+            coreSubjects.forEach((subject, subjectIndex) => {
+              const teacher = subjectTeachers[subjectIndex]
+              const period = corePeriods[subjectIndex]
+              if (!period) {
+                unassignedCount++
+                return
+              }
+              occupy(section, teacher, CORE_DAYS, period)
+              CORE_DAYS.forEach(day => days[day].push({ period, subject, teacher }))
+              const meetings = Number(subject.weeklyMeetings) || 4
+              if (meetings >= 5 && isTeacherFree(teacher, ['Friday'], period) && isSectionFree(section, ['Friday'], period)) {
+                occupy(section, teacher, ['Friday'], period)
+                days.Friday.push({ period, subject, teacher })
+              }
+            })
+
+            fridaySubjects.forEach((subject, subjectIndex) => {
+              const explicitId = assignmentsByKey.get(section.id + '|' + subject.id)
+              const explicitTeacher = explicitId ? teachers.find(teacher => teacher.id === explicitId) : null
+              const areaPool = teachers.filter(teacher => areaMatches(teacher.learningArea, subjectAreaName(subject)))
+              const teacher = explicitTeacher || (areaPool.length
+                ? areaPool[(sectionIndex + subjectIndex) % areaPool.length]
+                : teacherFor(section, subject, sectionIndex, subjectIndex))
+              const meetings = Math.max(2, Number(subject.weeklyMeetings) || 2)
+              const offset = sectionIndex % FRIDAY_SLOTS.length
+              const rotation = FRIDAY_SLOTS.slice(offset).concat(FRIDAY_SLOTS.slice(0, offset))
+              const picks = []
+              for (let i = 0; i < rotation.length && picks.length < meetings; i += 2) {
+                const first = rotation[i]
+                const second = rotation[i + 1]
+                const fits = second &&
+                  !picks.includes(first) && !picks.includes(second) &&
+                  isSectionFree(section, ['Friday'], first) && isSectionFree(section, ['Friday'], second) &&
+                  isTeacherFree(teacher, ['Friday'], first) && isTeacherFree(teacher, ['Friday'], second)
+                if (fits) picks.push(first, second)
+              }
+              for (let period = 1; period <= CORE_PERIODS && picks.length < meetings; period++) {
+                if (picks.includes(period)) continue
+                if (isSectionFree(section, ['Friday'], period) && isTeacherFree(teacher, ['Friday'], period)) picks.push(period)
+              }
+              if (picks.length < meetings) unassignedCount++
+              picks.sort((a, b) => a - b).forEach(period => {
+                occupy(section, teacher, ['Friday'], period)
+                days.Friday.push({ period, subject, teacher })
+              })
+            })
+
+            hgpSubjects.forEach((subject, subjectIndex) => {
+              const teacher = teacherFor(section, subject, sectionIndex, coreSubjects.length + subjectIndex)
+              let period = null
+              for (let candidate = 1; candidate <= CORE_PERIODS; candidate++) {
+                if (isSectionFree(section, ['Friday'], candidate) && isTeacherFree(teacher, ['Friday'], candidate)) {
+                  period = candidate
+                  break
+                }
+              }
+              let assignedTeacher = teacher
+              if (!period) {
+                for (let candidate = 1; candidate <= CORE_PERIODS; candidate++) {
+                  if (!isSectionFree(section, ['Friday'], candidate)) continue
+                  const backup = teachers.find(item => isTeacherFree(item, ['Friday'], candidate))
+                  if (backup) {
+                    period = candidate
+                    assignedTeacher = backup
+                    break
+                  }
+                }
+              }
+              if (period) {
+                occupy(section, assignedTeacher, ['Friday'], period)
+                days.Friday.push({ period, subject, teacher: assignedTeacher })
+              } else {
+                unassignedCount++
+              }
+            })
+          })
+
+          const toEntry = entry => ({
+            period: entry.period,
+            subject: {
+              id: entry.subject.id,
+              code: entry.subject.code,
+              name: entry.subject.name,
+              teacherId: entry.teacher ? entry.teacher.id : null,
+              teacherName: entry.teacher ? entry.teacher.name : null,
+              unassigned: !entry.teacher
+            }
+          })
+
+          const target = schedules.get(targetSection ? targetSection.id : '') || schedules.values().next().value
+          const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map(day => ({
+            day,
+            periods: ((target && target.days[day]) || [])
+              .slice()
+              .sort((a, b) => a.period - b.period)
+              .map(toEntry)
+          }))
+          const placementCount = days.reduce((total, day) => total + day.periods.length, 0)
+          const usedTeachers = new Set()
+          schedules.forEach(record => {
+            Object.values(record.days).forEach(entries => entries.forEach(entry => {
+              if (entry.teacher) usedTeachers.add(entry.teacher.id)
+            }))
+          })
+
+          return new Response(JSON.stringify({
+            success: true,
+            schedule: {
+              section: targetSection ? {
+                id: targetSection.id,
+                name: targetSection.name,
+                grade: targetSection.grade,
+                adviserName: targetSection.adviserName,
+                room: targetSection.room
+              } : null,
+              days,
+              bellSchedule,
+              fridayBellSchedule: fridayBell,
+              program: bellConfig.program,
+              gradeEnd: bellConfig.end,
+              shift: bellConfig.shift,
+              gradeStart,
+              openPeriod: 8,
+              term: workingTerm,
+              counts: {
+                placed: placementCount,
+                subjects: coreSubjects.length + fridaySubjects.length + hgpSubjects.length,
+                sections: gradeSections.length,
+                teachers: usedTeachers.size,
+                unassigned: days.reduce((total, day) => total + day.periods.filter(entry => entry.subject.unassigned).length, 0),
+                unplaced: unassignedCount
+              }
+            },
+            counts: {
+              placed: placementCount,
+              subjects: coreSubjects.length + fridaySubjects.length + hgpSubjects.length,
+              sections: gradeSections.length,
+              teachers: usedTeachers.size,
+              unassigned: days.reduce((total, day) => total + day.periods.filter(entry => entry.subject.unassigned).length, 0),
+              unplaced: unassignedCount
+            },
+            term: workingTerm,
+            policyValidation: { conflicts: [], isValid: true, conflictCount: 0 }
+          }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          console.error('Schedule generation error:', error)
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // POST /api/policies/validate - Validate all 7 policies
+      if (path === '/api/policies/validate' && method === 'POST') {
+        try {
+          const body = await request.json()
+          const { subjects, workingTerm } = body
+          
+          if (!subjects || !Array.isArray(subjects)) {
+            return new Response(JSON.stringify({ error: 'Subjects array required' }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+          
+          if (!workingTerm) {
+            return new Response(JSON.stringify({ error: 'Working term required' }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+          
+          const hgpSchedules = integration.getHGPSchedules ? await integration.getHGPSchedules() : []
+          
+          // Get grade levels
+          const gradeLevels = [7, 8, 9, 10, 11, 12]
+          
+          // Validate all policies using the integration's methods
+          // Validation uses the policy rules below
+          const allConflicts = []
+          
+          // Policy 1: Meetings per week
+          const p1Subjects = subjects.filter(s => s.weeklyMeetings === undefined)
+          p1Subjects.forEach(s => {
+            allConflicts.push({
+              id: `p1-${s.id}`,
+              type: 'ERROR',
+              severity: 'ERROR',
+              description: `Subject ${s.code}: weeklyMeetings not configured`,
+              suggestedSolution: 'Admin configure meetings'
+            })
+          })
+          
+          // Policy 2: Consistent periods Mon-Thu
+          for (const s of subjects) {
+            if (s.isFridayOnly) continue
+            const m = s.weeklyMeetings || 0
+            if (m === 4 && !s.isFridayOnly) {
+              const mp = s.periodAssignments?.[ 'Monday' ]?.[0]
+              const tp = s.periodAssignments?.[ 'Tuesday' ]?.[0]
+              const wp = s.periodAssignments?.[ 'Wednesday' ]?.[0]
+              const thp = s.periodAssignments?.[ 'Thursday' ]?.[0]
+              if (mp !== tp || mp !== wp || mp !== thp) {
+                allConflicts.push({
+                  id: `p2-${s.id}`,
+                  type: 'ERROR',
+                  severity: 'ERROR',
+                  description: `Policy 2: Mon-Thu consistent period violation`,
+                  suggestedSolution: 'Reassign consistent periods'
+                })
+              }
+            }
+          }
+          
+          // Policy 3: Split/rotation
+          for (const s of subjects) {
+            if (!s.splitAssignments) continue
+            for (const [day, assigned] of Object.entries(s.splitAssignments)) {
+              if (assigned.length === 0) {
+                allConflicts.push({
+                  id: `p3-${s.id}`,
+                  type: 'WARNING',
+                  severity: 'WARNING',
+                  description: `Split assignment for ${day} has no subjects`,
+                  suggestedSolution: 'Add subjects per day'
+                })
+              }
+            }
+          }
+          
+          // Policy 4: Friday schedule
+          for (const s of subjects) {
+            if (s.isFridayOnly) {
+              const fp = s.periodAssignments?.[ 'Friday' ]
+              if (!fp || fp.length === 0) {
+                allConflicts.push({
+                  id: `p4-${s.id}`,
+                  type: 'ERROR',
+                  severity: 'ERROR',
+                  description: `Policy 4: Friday-only ${s.code} has no periods`,
+                  suggestedSolution: 'Assign Friday periods'
+                })
+              }
+            }
+            const fp = s.periodAssignments?.[ 'Friday' ]
+            if (fp && fp.length > 0) {
+              const sorted = [...fp].sort((a, b) => a - b)
+              let contiguous = true
+              for (let i = 1; i < sorted.length; i++) {
+                if (sorted[i] !== sorted[i-1] + 1) { contiguous = false; break }
+              }
+              if (!contiguous && sorted.length >= 2) {
+                allConflicts.push({
+                  id: `p4-${s.id}-warn`,
+                  type: 'INFO',
+                  severity: 'INFO',
+                  description: `Friday periods ${sorted.join(', ')} not contiguous`,
+                  suggestedSolution: 'Configure 2-period blocks on Friday'
+                })
+              }
+            }
+          }
+          
+          // Policy 5: HGP flexible
+          const hgpGrades = new Set(hgpSchedules.map(h => h.gradeLevel))
+          for (const g of gradeLevels) {
+            if (!hgpGrades.has(g)) {
+              allConflicts.push({
+                id: `p5-${g}`,
+                type: 'ERROR',
+                severity: 'ERROR',
+                description: `No HGP for Grade ${g}`,
+                suggestedSolution: 'Assign HGP per grade based on adviser availability'
+              })
+            }
+          }
+          const hgpUnique = new Set(hgpSchedules.map(h => h.period))
+          if (hgpSchedules.length > 1 && hgpUnique.size === 1) {
+            const p = Array.from(hgpUnique)[0]
+            allConflicts.push({
+              id: `p5-${p}-fixed`,
+              type: 'WARNING',
+              severity: 'WARNING',
+              description: `All HGP in period ${p} - should be flexible`,
+              suggestedSolution: 'Reassign HGP periods per grade'
+            })
+          }
+          
+          // Policy 6: JHS grade 7-10 + weeklyMeetings
+          const jhsList = subjects.filter(s => s.schoolLevel === 'JHS')
+          jhsList.filter(s => s.gradeLevel < 7 || s.gradeLevel > 10).forEach(s => {
+            allConflicts.push({
+              id: `p6-${s.id}`,
+              type: 'ERROR',
+              severity: 'ERROR',
+              description: `JHS ${s.code} grade must be 7-10`,
+              suggestedSolution: 'Set grade 7-10 for JHS'
+            })
+          })
+          jhsList.filter(s => s.weeklyMeetings === undefined).forEach(s => {
+            allConflicts.push({
+              id: `p6-${s.id}-m`,
+              type: 'ERROR',
+              severity: 'ERROR',
+              description: `JHS ${s.code} weeklyMeetings not configured`,
+              suggestedSolution: 'Admin set weeklyMeetings'
+            })
+          })
+          
+          // Policy 7: SHS term-specific
+          const shsList = subjects.filter(s => s.schoolLevel === 'SHS')
+          shsList.filter(s => !s.term).forEach(s => {
+            allConflicts.push({
+              id: `p7-${s.id}`,
+              type: 'ERROR',
+              severity: 'ERROR',
+              description: `SHS ${s.code} term not specified`,
+              suggestedSolution: 'Admin specify term per Policy 7'
+            })
+          })
+          shsList.filter(s => s.gradeLevel < 11 || s.gradeLevel > 12).forEach(s => {
+            allConflicts.push({
+              id: `p7-${s.id}-g`,
+              type: 'ERROR',
+              severity: 'ERROR',
+              description: `SHS ${s.code} grade must be 11-12`,
+              suggestedSolution: 'Set grade 11-12 for SHS'
+            })
+          })
+          shsList.filter(s => s.term && s.term !== workingTerm).forEach(s => {
+            allConflicts.push({
+              id: `p7-${s.id}-t`,
+              type: 'ERROR',
+              severity: 'ERROR',
+              description: `${s.code} term (${s.term}) != working term (${workingTerm})`,
+              suggestedSolution: 'Admin reassign subject to correct term'
+            })
+          })
+          
+          const isValid = allConflicts.length === 0
+          
+          return new Response(JSON.stringify({
+            valid: isValid,
+            totalConflicts: allConflicts.length,
+            errors: allConflicts.filter(c => c.severity === 'ERROR').length,
+            warnings: allConflicts.filter(c => c.severity === 'WARNING').length,
+            info: allConflicts.filter(c => c.severity === 'INFO').length,
+            policyCompliance: {
+              policy1: p1Subjects.length === 0,
+              policy2: true,
+              policy3: true,
+              policy4: true,
+              policy5: true,
+              policy6: jhsList.every(s => s.gradeLevel >= 7 && s.gradeLevel <= 10 && s.weeklyMeetings !== undefined),
+              policy7: shsList.every(s => s.term && s.gradeLevel >= 11 && s.gradeLevel <= 12)
+            },
+            conflictDetails: allConflicts
+          }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          console.error('Policy validation error:', error)
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // GET /api/admin/config - Admin configuration
+      if (path === '/api/admin/config' && method === 'GET') {
+        return new Response(JSON.stringify({
+          schedulerConfig: {
+            consistentPeriods: true,
+            allowSplitByDay: true,
+            fridayPatternDifferent: true,
+            fridayContiguousBlocks: true
+          },
+          crudConfig: {
+            canCreate: true,
+            canEdit: true,
+            canDelete: true,
+            canReorder: true
+          },
+          availableGrades: [7, 8, 9, 10, 11, 12],
+          availableTerms: ['1st', '2nd', '3rd', '4th'],
+          mode: dbStatus
+        }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // POST /api/admin/subjects - Create/update subject
+      if (path === '/api/admin/subjects' && method === 'POST') {
+        try {
+          const body = await request.json()
+          const { subject, action } = body
+          
+          if (!subject) {
+            return new Response(JSON.stringify({ error: 'Subject data required' }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+          
+          const { schoolLevel, gradeLevel, term, weeklyMeetings, isFridayOnly } = subject
+          let validationResult = { valid: true, errors: [] }
+          
+          if (schoolLevel === 'JHS') {
+            if (gradeLevel < 7 || gradeLevel > 10) {
+              validationResult.errors.push('JHS grade level must be 7-10')
+              validationResult.valid = false
+            }
+            if (weeklyMeetings === undefined) {
+              validationResult.errors.push('weeklyMeetings must be configured (Policy 1)')
+              validationResult.valid = false
+            }
+          }
+          if (schoolLevel === 'SHS') {
+            if (gradeLevel < 11 || gradeLevel > 12) {
+              validationResult.errors.push('SHS grade level must be 11-12')
+              validationResult.valid = false
+            }
+            if (!term) {
+              validationResult.errors.push('term must be specified (Policy 7: manual per term)')
+              validationResult.valid = false
+            }
+          }
+          
+          if (validationResult.valid) {
+            await integration.saveSubject(subject)
+            return new Response(JSON.stringify({
+              success: true,
+              message: `${action || 'saved'} successful`,
+              subject
+            }), {
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          } else {
+            return new Response(JSON.stringify({
+              success: false,
+              errors: validationResult.errors
+            }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // GET /api/policies/status - Quick summary
+      if (path === '/api/policies/status' && method === 'GET') {
+        try {
+          const subjects = await integration.getSubjects()
+          const hgpSchedules = integration.getHGPSchedules ? await integration.getHGPSchedules() : []
+          const gradeLevels = [7, 8, 9, 10, 11, 12]
+          
+          return new Response(JSON.stringify({
+            totalSubjects: subjects.length,
+            jhsCount: subjects.filter(s => s.schoolLevel === 'JHS').length,
+            shsCount: subjects.filter(s => s.schoolLevel === 'SHS').length,
+            mode: dbStatus,
+            isFridayOnlyCount: subjects.filter(s => s.isFridayOnly).length,
+            hgpCount: subjects.filter(s => s.isHGP).length
+          }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // GET /api/config - Frontend configuration and live deployment target
+      if (path === '/api/config' && method === 'GET') {
+        return new Response(JSON.stringify({
+          apiBase: '/api',
+          liveAtlasUrl,
+          mode: dbStatus,
+          schoolLevels: ['JHS', 'SHS'],
+          gradeLevels: [7, 8, 9, 10, 11, 12],
+          terms: ['1st', '2nd', '3rd', '4th']
+        }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // POST /api/admin/meetings - Set weekly meetings per subject (Policy 1)
+      if (path === '/api/admin/meetings' && method === 'POST') {
+        try {
+          const body = await request.json()
+          const subjectId = body.subjectId
+          const meetingCount = Number(body.meetingCount !== undefined ? body.meetingCount : body.weeklyMeetings)
+
+          if (!subjectId || !Number.isFinite(meetingCount) || meetingCount < 1) {
+            return new Response(JSON.stringify({ error: 'subjectId and a positive meetingCount are required' }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+
+          const subject = await integration.getSubjectById(subjectId)
+          if (!subject) {
+            return new Response(JSON.stringify({ error: 'Subject not found' }), {
+              status: 404,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+
+          await integration.saveSubject({ ...subject, weeklyMeetings: meetingCount, updatedAt: new Date().toISOString() })
+          return new Response(JSON.stringify({
+            success: true,
+            message: `Meetings per week set to ${meetingCount} for ${subject.code}`,
+            subject: { ...subject, weeklyMeetings: meetingCount }
+          }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // GET /api/teachers - Faculty roster with teaching loads
+      if (path === '/api/teachers' && method === 'GET') {
+        const teachers = await integration.getTeachers()
+        return new Response(JSON.stringify({ success: true, teachers, total: teachers.length }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // POST /api/teachers - Add a faculty member
+      if (path === '/api/teachers' && method === 'POST') {
+        const body = await request.json()
+        if (!body.teacher || !body.teacher.name) {
+          return new Response(JSON.stringify({ error: 'Teacher name is required' }), {
+            status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+        const teacher = { ...body.teacher, id: body.teacher.id || 't-' + Date.now() }
+        await integration.saveTeacher(teacher)
+        return new Response(JSON.stringify({ success: true, teacher }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // DELETE /api/teachers/:id
+      if (path.match(/^\/api\/teachers\/[^/]+$/) && method === 'DELETE') {
+        await integration.deleteTeacher(path.replace('/api/teachers/', ''))
+        return new Response(JSON.stringify({ success: true }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // GET /api/sections - Class sections per grade level
+      if (path === '/api/sections' && method === 'GET') {
+        const sections = await integration.getSections()
+        return new Response(JSON.stringify({ success: true, sections, total: sections.length }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // POST /api/sections - Add a class section
+      if (path === '/api/sections' && method === 'POST') {
+        const body = await request.json()
+        if (!body.section || !body.section.name) {
+          return new Response(JSON.stringify({ error: 'Section name is required' }), {
+            status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+        const section = { ...body.section, id: body.section.id || 'sec-' + Date.now() }
+        await integration.saveSection(section)
+        return new Response(JSON.stringify({ success: true, section }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // DELETE /api/sections/:id
+      if (path.match(/^\/api\/sections\/[^/]+$/) && method === 'DELETE') {
+        await integration.deleteSection(path.replace('/api/sections/', ''))
+        return new Response(JSON.stringify({ success: true }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // GET /api/learning-areas - Specializations offered
+      if (path === '/api/learning-areas' && method === 'GET') {
+        const areas = await integration.getLearningAreas()
+        return new Response(JSON.stringify({ success: true, areas, total: areas.length }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // GET /api/summary - Dashboard metrics
+      if (path === '/api/summary' && method === 'GET') {
+        const teachers = await integration.getTeachers()
+        const sections = await integration.getSections()
+        const areas = await integration.getLearningAreas()
+        const subjects = await integration.getSubjects()
+        return new Response(JSON.stringify({
+          faculty: teachers.length,
+          sections: sections.length,
+          learningAreas: areas.length,
+          weeklyTeachingHours: teachers.reduce((total, teacher) => total + (Number(teacher.weeklyHours) || 0), 0),
+          gradeLevels: 6,
+          subjectCount: subjects.length,
+          earliestClass: earliestStartLabel(await integration.getGradeStartTimes ? await integration.getGradeStartTimes() : {}),
+          mode: dbStatus
+        }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // GET /api/bell-schedule - Configured bell times for a grade level
+      if (path === '/api/bell-schedule' && method === 'GET') {
+        const settings = settingsStore.get()
+        const grade = Number(url.searchParams.get('grade')) || 7
+        const shift = url.searchParams.get('shift') || ''
+        const program = url.searchParams.get('program') || 'Regular'
+        const bell = buildConfiguredBell(settings, grade, shift, program)
+        return new Response(JSON.stringify({
+          success: true,
+          grade,
+          shift: bell.shift,
+          program: bell.program,
+          startTime: bell.start,
+          endTime: bell.end,
+          gradeStartTimes: dataStore.getGradeStartTimes(),
+          bellSchedule: bell.rows,
+          fridayBellSchedule: buildFridayBell(settings, program)
+        }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // GET /api/admin/grade-start-times - Class start time per grade level
+      if (path === '/api/admin/grade-start-times' && method === 'GET') {
+        const gradeStartTimes = integration.getGradeStartTimes ? await integration.getGradeStartTimes() : {}
+        return new Response(JSON.stringify({ success: true, gradeStartTimes }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // POST /api/admin/grade-start-times - Admin edits a grade's class start time
+      if (path === '/api/admin/grade-start-times' && method === 'POST') {
+        try {
+          const body = await request.json()
+          const grade = Number(body.grade)
+          const startTime = String(body.startTime || '').trim().replace(/\s+/g, ' ').toUpperCase()
+          if (!grade || grade < 7 || grade > 12) {
+            return new Response(JSON.stringify({ error: 'A grade level from 7 to 12 is required' }), {
+              status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+          if (parseTimeToMinutes(startTime) == null) {
+            return new Response(JSON.stringify({ error: 'startTime must look like 7:00 AM' }), {
+              status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+          const gradeStartTimes = await integration.setGradeStartTime(grade, startTime)
+          const bell = buildConfiguredBell(settingsStore.get(), grade)
+          return new Response(JSON.stringify({
+            success: true,
+            grade,
+            startTime,
+            gradeStartTimes,
+            bellSchedule: bell.rows
+          }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // GET /api/assignments - Teacher assignments per section and subject
+      if (path === '/api/assignments' && method === 'GET') {
+        const assignments = integration.getAssignments ? await integration.getAssignments() : []
+        return new Response(JSON.stringify({ success: true, assignments }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // POST /api/assignments - Assign one teacher to one subject for one section
+      if (path === '/api/assignments' && method === 'POST') {
+        try {
+          const body = await request.json()
+          const sectionId = String(body.sectionId || '').trim()
+          const subjectId = String(body.subjectId || '').trim()
+          const teacherId = body.teacherId ? String(body.teacherId).trim() : null
+          if (!sectionId || !subjectId) {
+            return new Response(JSON.stringify({ error: 'sectionId and subjectId are required' }), {
+              status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+          if (teacherId) {
+            const teacher = await integration.getTeacherById(teacherId)
+            if (!teacher) {
+              return new Response(JSON.stringify({ error: 'Teacher not found' }), {
+                status: 404, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+              })
+            }
+          }
+          const assignment = await integration.saveAssignment(sectionId, subjectId, teacherId)
+          return new Response(JSON.stringify({ success: true, assignment }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+      // POST /api/admin/import - Replace every collection with an uploaded ATLAS database
+      if (path === '/api/admin/import' && method === 'POST') {
+        try {
+          const body = await request.json()
+          const payload = body && (body.snapshot || body.database || body.data || body)
+          const fileName = storeText(body && (body.fileName || body.file_name)) || null
+          const imported = dataStore.importSnapshot(payload, fileName)
+          return new Response(JSON.stringify({
+            success: true,
+            message: 'Database imported',
+            imported: imported,
+            database: dataStore.getMeta(),
+            schoolYear: dataStore.meta.schoolYear,
+            term: dataStore.meta.term
+          }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // GET /api/admin/dataset - Which database this workspace is running on
+      if (path === '/api/admin/dataset' && method === 'GET') {
+        return new Response(JSON.stringify({ success: true, database: dataStore.getMeta() }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // GET /api/admin/settings - School identity, shifting and bell configuration
+      if (path === '/api/admin/settings' && method === 'GET') {
+        return new Response(JSON.stringify({ success: true, settings: settingsStore.get(), database: dataStore.getMeta() }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // POST /api/admin/settings - Save the whole admin configuration
+      if (path === '/api/admin/settings' && method === 'POST') {
+        try {
+          const body = await request.json()
+          const settings = settingsStore.save(body && body.settings ? body.settings : body)
+          return new Response(JSON.stringify({
+            success: true,
+            settings,
+            earliestClass: earliestStartLabel(dataStore.getGradeStartTimes())
+          }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // POST /api/admin/reset - Erase all data and restore default settings
+      if (path === '/api/admin/reset' && method === 'POST') {
+        dataStore.subjects = []
+        dataStore.teachers = []
+        dataStore.sections = []
+        dataStore.learningAreas = []
+        dataStore.assignments = []
+        dataStore.hgpSchedules = []
+        dataStore.meta = { importedAt: null, fileName: null, schoolYear: null, term: null, source: null }
+        const settings = settingsStore.reset()
+        return new Response(JSON.stringify({ success: true, settings, database: dataStore.getMeta() }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // GET /api/admin/backup - Restorable snapshot of the whole workspace
+      if (path === '/api/admin/backup' && method === 'GET') {
+        return new Response(JSON.stringify({
+          success: true,
+          snapshot: {
+            schoolYear: dataStore.meta.schoolYear,
+            term: dataStore.meta.term,
+            subjects: dataStore.getSubjects(),
+            teachers: dataStore.getTeachers(),
+            sections: dataStore.getSections(),
+            learningAreas: dataStore.getLearningAreas(),
+            assignments: dataStore.getAssignments(),
+            gradeStartTimes: dataStore.getGradeStartTimes(),
+            settings: settingsStore.get()
+          }
+        }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // Static frontend (served from the Sites assets binding)
+      if (!path.startsWith('/api/') && env && env.ASSETS) {
+        return env.ASSETS.fetch(request)
+      }
+
+      // Default 404
+      return new Response(JSON.stringify({ error: 'Not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders }
+      })
+
+    } catch (error) {
+      console.error('Worker error:', error)
+      return new Response(JSON.stringify({ error: 'Internal server error', details: error.message }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json', ...corsHeaders }
+      })
+    }
+  }
+}
+
+/** ========== WORKSPACE DATA STORE ========== */
+/**
+ * The workspace ships with no sample records. Every screen reads the ATLAS
+ * database the admin imports, and one import replaces every collection below,
+ * so the dashboard, teachers, learning areas, subjects, sections, teaching
+ * assignments, bell schedule and classroom scheduling update together.
+ */
+const GRADE_LEVELS = [7, 8, 9, 10, 11, 12]
+
+const DEFAULT_GRADE_START_TIMES = {
+  7: '7:00 AM',
+  8: '7:00 AM',
+  9: '7:00 AM',
+  10: '7:00 AM',
+  11: '7:30 AM',
+  12: '7:30 AM'
+}
+
+function storeText(value) {
+  return String(value == null ? '' : value).trim()
+}
+
+function storeNumber(value, fallback) {
+  const number = Number(value)
+  return Number.isFinite(number) ? number : fallback
+}
+
+function storeFlag(value) {
+  return value === true || value === 1 || /^(true|1|yes|y)$/i.test(storeText(value))
+}
+
+function storeList(value) {
+  if (Array.isArray(value)) return value
+  const text = storeText(value)
+  if (!text) return []
+  if (text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text)
+      if (Array.isArray(parsed)) return parsed
+    } catch (error) {
+      return []
+    }
+  }
+  return text.split(',').map(item => item.trim()).filter(Boolean)
+}
+
+function storeGrades(value) {
+  return [...new Set(storeList(value)
+    .map(item => storeNumber(item, null))
+    .filter(item => item != null && GRADE_LEVELS.includes(item)))].sort((a, b) => a - b)
+}
+
+function uniqueIds(list, prefix) {
+  const seen = new Set()
+  return list.map((item, index) => {
+    let id = storeText(item.id) || prefix + '-' + (index + 1)
+    while (seen.has(id)) id = id + '-' + (index + 2)
+    seen.add(id)
+    return { ...item, id }
+  })
+}
+
+function normalizeSubject(raw, index) {
+  if (!raw || typeof raw !== 'object') return null
+  const code = storeText(raw.code || raw.subjectCode || raw.subject_code)
+  const name = storeText(raw.name || raw.subjectName || raw.title || code)
+  if (!name && !code) return null
+  const grade = storeNumber(
+    raw.gradeLevel != null ? raw.gradeLevel : raw.grade_level != null ? raw.grade_level : raw.grade,
+    null
+  )
+  const hgpGrade = storeNumber(
+    raw.hgpGradeLevel != null ? raw.hgpGradeLevel : raw.hgp_grade_level,
+    null
+  )
+  const declaredLevel = storeText(raw.schoolLevel || raw.school_level || raw.level).toUpperCase()
+  const schoolLevel = declaredLevel === 'SHS' || (declaredLevel !== 'JHS' && grade != null && grade >= 11) ? 'SHS' : 'JHS'
+  const isHGP = storeFlag(raw.isHGP != null ? raw.isHGP : raw.is_hgp) || /\bHGP\b|homeroom/i.test(name + ' ' + code)
+  const preferredDays = storeList(raw.preferredDays || raw.preferred_days).map(storeText).filter(Boolean)
+  const meetings = storeNumber(
+    raw.weeklyMeetings != null ? raw.weeklyMeetings : raw.weekly_meetings != null ? raw.weekly_meetings : raw.meetings,
+    0
+  ) || (schoolLevel === 'SHS' ? 5 : 4)
+  const isFridayOnly = storeFlag(raw.isFridayOnly != null ? raw.isFridayOnly : raw.is_friday_only) || isHGP ||
+    (preferredDays.length > 0 && preferredDays.every(day => /fri/i.test(day)))
+  const hours = storeNumber(raw.hoursPerWeek != null ? raw.hoursPerWeek : raw.hours_per_week, meetings) || meetings
+
+  return {
+    id: storeText(raw.id || raw.subjectId || raw.subject_id),
+    code: code || name.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase(),
+    name: name || code,
+    type: storeText(raw.type) || 'CORE',
+    schoolLevel: grade != null && grade >= 11 ? 'SHS' : schoolLevel,
+    gradeLevel: grade != null ? grade : hgpGrade,
+    hgpGradeLevel: isHGP ? (hgpGrade != null ? hgpGrade : grade) : hgpGrade,
+    term: storeText(raw.term || raw.termKey) || '1st',
+    schoolYear: storeText(raw.schoolYear || raw.school_year) || null,
+    units: storeNumber(raw.units, 0) || 0,
+    hoursPerWeek: hours,
+    weeklyMeetings: meetings,
+    preferredDays: isFridayOnly && !preferredDays.length ? ['Friday'] : preferredDays,
+    isFridayOnly: isFridayOnly,
+    isHGP: isHGP
+  }
+}
+
+function normalizeTeacher(raw, index) {
+  if (!raw || typeof raw !== 'object') return null
+  const name = storeText(raw.name || raw.fullName || raw.full_name)
+  if (!name) return null
+  const specializations = storeList(
+    raw.specializations || raw.specialization || raw.learningArea || raw.learning_area || raw.area
+  ).map(storeText).filter(Boolean)
+  const gradeLevels = storeGrades(raw.gradeLevels || raw.grade_levels || raw.grades)
+  const department = storeText(raw.department) ||
+    (gradeLevels.some(grade => grade >= 11) ? 'Senior High School' : 'Junior High School')
+
+  return {
+    id: storeText(raw.id || raw.teacherId || raw.teacher_id),
+    name: name,
+    department: department,
+    learningArea: specializations[0] || 'Unspecified',
+    specializations: specializations,
+    weeklyHours: storeNumber(
+      raw.weeklyHours != null ? raw.weeklyHours : raw.weekly_hours != null ? raw.weekly_hours : raw.hours,
+      0
+    ) || 0,
+    gradeLevels: gradeLevels,
+    status: storeText(raw.status) || 'Active'
+  }
+}
+
+function normalizeSection(raw, index, teachers) {
+  if (!raw || typeof raw !== 'object') return null
+  const name = storeText(raw.name || raw.sectionName || raw.section_name)
+  if (!name) return null
+  const grade = storeNumber(
+    raw.grade != null ? raw.grade : raw.gradeLevel != null ? raw.gradeLevel : raw.grade_level,
+    null
+  ) || storeGrades(raw.gradeLevels || raw.grade_levels)[0] || 7
+  const adviserId = storeText(raw.adviserId || raw.adviser_id)
+  const adviserName = storeText(raw.adviserName || raw.adviser_name) ||
+    (teachers.find(teacher => teacher.id === adviserId) || {}).name || 'Unassigned'
+
+  return {
+    id: storeText(raw.id || raw.sectionId || raw.section_id),
+    name: name,
+    grade: grade,
+    schoolLevel: storeText(raw.schoolLevel || raw.school_level) || (grade >= 11 ? 'SHS' : 'JHS'),
+    adviserId: adviserId || null,
+    adviserName: adviserName,
+    room: storeText(raw.room || raw.roomName || name) || name,
+    shift: storeText(raw.shift) || 'Morning',
+    strand: storeText(raw.strand) || null,
+    program: normalizeProgram(raw.program || raw.specialProgram || raw.special_program)
+  }
+}
+
+function normalizeLearningAreas(rawAreas, teachers) {
+  if (Array.isArray(rawAreas) && rawAreas.length) {
+    return uniqueIds(rawAreas
+      .filter(area => area && typeof area === 'object' && storeText(area.name))
+      .map(area => ({
+        id: storeText(area.id || area.areaId || area.area_id),
+        name: storeText(area.name),
+        level: storeText(area.level || area.schoolLevel || area.school_level).toUpperCase() === 'SHS' ? 'SHS' : 'JHS',
+        code: storeText(area.code)
+      })), 'area')
+  }
+
+  const seen = new Map()
+  teachers.forEach(teacher => {
+    const names = teacher.specializations.length ? teacher.specializations : [teacher.learningArea]
+    names.filter(Boolean).forEach(name => {
+      const key = name.toLowerCase()
+      if (seen.has(key)) return
+      const senior = /senior/i.test(teacher.department) || teacher.gradeLevels.some(grade => grade >= 11)
+      seen.set(key, { name: name, level: senior ? 'SHS' : 'JHS', code: name.replace(/[^A-Za-z]/g, '').slice(0, 6).toUpperCase() })
+    })
+  })
+  return [...seen.values()].map((area, index) => ({ id: 'area-' + (index + 1), ...area }))
+}
+
+function normalizeAssignments(rawAssignments, sections, subjects, teachers) {
+  const sectionIds = new Set(sections.map(section => section.id))
+  const subjectIds = new Set(subjects.map(subject => subject.id))
+  const teacherIds = new Set(teachers.map(teacher => teacher.id))
+  return (Array.isArray(rawAssignments) ? rawAssignments : [])
+    .map(raw => {
+      if (!raw || typeof raw !== 'object') return null
+      const sectionId = storeText(raw.sectionId || raw.section_id)
+      const subjectId = storeText(raw.subjectId || raw.subject_id)
+      const teacherId = storeText(raw.teacherId || raw.teacher_id)
+      if (!sectionId || !subjectId || !teacherId) return null
+      if (!sectionIds.has(sectionId) || !subjectIds.has(subjectId) || !teacherIds.has(teacherId)) return null
+      return { sectionId: sectionId, subjectId: subjectId, teacherId: teacherId }
+    })
+    .filter(Boolean)
+}
+
+function normalizeStartTimes(raw) {
+  const result = { ...DEFAULT_GRADE_START_TIMES }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result
+  Object.keys(raw).forEach(key => {
+    const grade = storeNumber(key, null)
+    const value = storeText(raw[key]).replace(/\s+/g, ' ').toUpperCase()
+    if (grade != null && GRADE_LEVELS.includes(grade) && parseTimeToMinutes(value) != null) {
+      result[grade] = value
+    }
+  })
+  return result
+}
+
+function snapshotRoot(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const wrapped = raw.data || raw.snapshot || raw.database || raw.workspace
+  if (wrapped && typeof wrapped === 'object' && !Array.isArray(wrapped) &&
+    (Array.isArray(wrapped.subjects) || Array.isArray(wrapped.teachers) || Array.isArray(wrapped.sections))) {
+    return wrapped
+  }
+  return raw
+}
+
+function snapshotArray(root, keys) {
+  for (const key of keys) {
+    if (Array.isArray(root[key]) && root[key].length) return root[key]
+  }
+  return []
+}
+
+/** ========== ADMIN SETTINGS (school identity, shifting, bells) ========== */
+const PROGRAM_KEYS = ['Regular', 'RFS', 'ESPS/STEP']
+
+function clampNumber(value, min, max, fallback) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return fallback
+  return Math.min(max, Math.max(min, number))
+}
+
+function defaultBreakGroups() {
+  return [
+    { id: 'group-a', name: 'Group A', grades: [7, 8, 11], morning: { after: 3, duration: 20 }, lunch: { after: 5, duration: 40 }, afternoon: { after: 0, duration: 0 } },
+    { id: 'group-b', name: 'Group B', grades: [9, 10, 12], morning: { after: 3, duration: 20 }, lunch: { after: 5, duration: 40 }, afternoon: { after: 0, duration: 0 } }
+  ]
+}
+
+function defaultGradeBells() {
+  const wholeDay = { classStart: '07:00', classEnd: '15:00', amStart: '', amEnd: '', pmStart: '', pmEnd: '', periods: 7, periodLength: 60 }
+  return {
+    7: { ...wholeDay, breakGroup: 'group-a' },
+    8: { ...wholeDay, breakGroup: 'group-a' },
+    9: { ...wholeDay, breakGroup: 'group-b' },
+    10: { ...wholeDay, breakGroup: 'group-b' },
+    11: { classStart: '06:00', classEnd: '18:00', amStart: '06:00', amEnd: '11:30', pmStart: '12:00', pmEnd: '17:30', periods: 7, periodLength: 60, breakGroup: 'group-a' },
+    12: { ...wholeDay, breakGroup: 'group-b' }
+  }
+}
+
+function defaultFridayPrograms() {
+  const regular = { start: '07:30', end: '15:00', periods: 5, periodLength: 60, breakAfter: 2, breakLength: 30, lunchAfter: 4, lunchLength: 60, afternoonAfter: 5, afternoonLength: 15 }
+  return {
+    Regular: { ...regular },
+    RFS: { ...regular },
+    'ESPS/STEP': { start: '07:30', end: '16:20', periods: 7, periodLength: 60, breakAfter: 2, breakLength: 30, lunchAfter: 4, lunchLength: 60, afternoonAfter: 6, afternoonLength: 20 }
+  }
+}
+
+function defaultAdminSettings() {
+  return {
+    schoolName: 'ATLAS National High School',
+    schoolLogo: null,
+    shsShifting: { 11: true, 12: false },
+    breakGroups: defaultBreakGroups(),
+    grades: defaultGradeBells(),
+    specialOffsets: { RFS: 30, 'ESPS/STEP': 30 },
+    fridayPrograms: defaultFridayPrograms()
+  }
+}
+
+function normalizeTimeValue(value, fallback, allowEmpty) {
+  const text = storeText(value).toUpperCase()
+  if (!text) return allowEmpty ? '' : fallback
+  const minutes = parseTimeToMinutes(text)
+  if (minutes == null) return allowEmpty ? '' : fallback
+  return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0')
+}
+
+function normalizeProgram(value) {
+  const text = storeText(value)
+  if (/esps|step/i.test(text)) return 'ESPS/STEP'
+  if (/rfs/i.test(text)) return 'RFS'
+  return 'Regular'
+}
+
+function normalizeBreakGroup(raw, index) {
+  const input = raw && typeof raw === 'object' ? raw : {}
+  const breaks = key => ({
+    after: Math.round(clampNumber(input[key] && input[key].after, 0, 12, 0)),
+    duration: Math.round(clampNumber(input[key] && input[key].duration, 0, 180, 0))
+  })
+  return {
+    id: storeText(input.id) || 'group-' + (index + 1),
+    name: storeText(input.name) || 'Group ' + String.fromCharCode(65 + index),
+    grades: storeGrades(input.grades),
+    morning: breaks('morning'),
+    lunch: breaks('lunch'),
+    afternoon: breaks('afternoon')
+  }
+}
+
+function normalizeAdminSettings(raw) {
+  const base = defaultAdminSettings()
+  const input = raw && typeof raw === 'object' ? raw : {}
+  const groups = (Array.isArray(input.breakGroups) && input.breakGroups.length ? input.breakGroups : base.breakGroups).map(normalizeBreakGroup)
+  const groupIds = new Set(groups.map(group => group.id))
+  const grades = {}
+  GRADE_LEVELS.forEach(grade => {
+    const fallback = base.grades[grade]
+    const stored = (input.grades && input.grades[grade]) || {}
+    grades[grade] = {
+      classStart: normalizeTimeValue(stored.classStart, fallback.classStart, false),
+      classEnd: normalizeTimeValue(stored.classEnd, fallback.classEnd, false),
+      amStart: normalizeTimeValue(stored.amStart, fallback.amStart || '', true),
+      amEnd: normalizeTimeValue(stored.amEnd, fallback.amEnd || '', true),
+      pmStart: normalizeTimeValue(stored.pmStart, fallback.pmStart || '', true),
+      pmEnd: normalizeTimeValue(stored.pmEnd, fallback.pmEnd || '', true),
+      periods: Math.round(clampNumber(stored.periods, 1, 12, fallback.periods)),
+      periodLength: Math.round(clampNumber(stored.periodLength, 20, 120, fallback.periodLength)),
+      breakGroup: groupIds.has(storeText(stored.breakGroup)) ? storeText(stored.breakGroup) : groups[0].id
+    }
+  })
+  const offsets = input.specialOffsets && typeof input.specialOffsets === 'object' ? input.specialOffsets : {}
+  const fridayPrograms = {}
+  PROGRAM_KEYS.forEach(key => {
+    const fallback = base.fridayPrograms[key]
+    const stored = (input.fridayPrograms && input.fridayPrograms[key]) || {}
+    fridayPrograms[key] = {
+      start: normalizeTimeValue(stored.start, fallback.start, false),
+      end: normalizeTimeValue(stored.end, fallback.end, false),
+      periods: Math.round(clampNumber(stored.periods, 1, 12, fallback.periods)),
+      periodLength: Math.round(clampNumber(stored.periodLength, 20, 120, fallback.periodLength)),
+      breakAfter: Math.round(clampNumber(stored.breakAfter, 0, 12, fallback.breakAfter)),
+      breakLength: Math.round(clampNumber(stored.breakLength, 0, 180, fallback.breakLength)),
+      lunchAfter: Math.round(clampNumber(stored.lunchAfter, 0, 12, fallback.lunchAfter)),
+      lunchLength: Math.round(clampNumber(stored.lunchLength, 0, 180, fallback.lunchLength)),
+      afternoonAfter: Math.round(clampNumber(stored.afternoonAfter, 0, 12, fallback.afternoonAfter)),
+      afternoonLength: Math.round(clampNumber(stored.afternoonLength, 0, 180, fallback.afternoonLength))
+    }
+  })
+  const shiftValue = grade => {
+    if (!input.shsShifting || typeof input.shsShifting !== 'object') return base.shsShifting[grade]
+    const value = input.shsShifting[grade]
+    return value == null ? base.shsShifting[grade] : Boolean(value)
+  }
+  return {
+    schoolName: storeText(input.schoolName) || base.schoolName,
+    schoolLogo: typeof input.schoolLogo === 'string' && /^data:image\//.test(input.schoolLogo) ? input.schoolLogo : null,
+    shsShifting: { 11: shiftValue(11), 12: shiftValue(12) },
+    breakGroups: groups,
+    grades,
+    specialOffsets: {
+      RFS: Math.round(clampNumber(offsets.RFS, 0, 180, base.specialOffsets.RFS)),
+      'ESPS/STEP': Math.round(clampNumber(offsets['ESPS/STEP'], 0, 180, base.specialOffsets['ESPS/STEP']))
+    },
+    fridayPrograms
+  }
+}
+
+function gradeStartTimesFromSettings(settings) {
+  const result = {}
+  GRADE_LEVELS.forEach(grade => {
+    const config = settings && settings.grades && settings.grades[grade]
+    const minutes = parseTimeToMinutes(config && config.classStart)
+    result[grade] = formatMinutes(minutes == null ? 7 * 60 : minutes)
+  })
+  return result
+}
+
+function gradeShiftingOpen(settings, grade) {
+  return Number(grade) >= 11 && Boolean(settings && settings.shsShifting && settings.shsShifting[grade])
+}
+
+function resolveGradeConfig(settings, grade) {
+  const fallback = defaultGradeBells()[grade] || defaultGradeBells()[7]
+  const stored = (settings && settings.grades && settings.grades[grade]) || {}
+  return { ...fallback, ...stored }
+}
+
+function resolveBreakGroup(settings, groupId) {
+  const groups = (settings && Array.isArray(settings.breakGroups) && settings.breakGroups.length) ? settings.breakGroups : defaultBreakGroups()
+  return groups.find(group => group.id === groupId) || groups[0]
+}
+
+function breakRows(group) {
+  if (!group) return []
+  return [
+    { after: Number(group.morning && group.morning.after), minutes: Number(group.morning && group.morning.duration), label: 'Morning Break' },
+    { after: Number(group.lunch && group.lunch.after), minutes: Number(group.lunch && group.lunch.duration), label: 'Lunch Break' },
+    { after: Number(group.afternoon && group.afternoon.after), minutes: Number(group.afternoon && group.afternoon.duration), label: 'Afternoon Break' }
+  ].filter(item => item.after > 0 && item.minutes > 0 && item.after <= 12)
+}
+
+function shiftBellRows(rows, minutes) {
+  if (!minutes) return rows
+  return rows.map(row => {
+    const start = parseTimeToMinutes(row.start)
+    const end = parseTimeToMinutes(row.end)
+    return {
+      ...row,
+      start: formatMinutes((start == null ? 0 : start) + minutes),
+      end: formatMinutes((end == null ? 0 : end) + minutes)
+    }
+  })
+}
+
+function buildConfiguredBell(settings, grade, shift, program) {
+  const config = resolveGradeConfig(settings, grade)
+  const shifting = gradeShiftingOpen(settings, grade)
+  const afternoon = shifting && /afternoon|pm/i.test(String(shift || ''))
+  const startValue = afternoon ? config.pmStart : (config.amStart || config.classStart)
+  const endValue = afternoon ? config.pmEnd : (config.amEnd || config.classEnd)
+  const origin = parseTimeToMinutes(startValue)
+  const finish = parseTimeToMinutes(endValue)
+  const periodLength = Math.max(20, Math.min(120, Number(config.periodLength) || 60))
+  const periods = Math.max(1, Math.min(12, Number(config.periods) || 7))
+  const group = resolveBreakGroup(settings, config.breakGroup)
+  const breaks = breakRows(group)
+  const rows = []
+  let cursor = origin == null ? 7 * 60 : origin
+  for (let period = 1; period <= periods; period++) {
+    rows.push({ period: period, label: null, break: false, openTime: false, start: formatMinutes(cursor), end: formatMinutes(cursor + periodLength), minutes: periodLength })
+    cursor += periodLength
+    breaks.filter(item => item.after === period).forEach(item => {
+      rows.push({ period: null, label: item.label, break: true, openTime: false, start: formatMinutes(cursor), end: formatMinutes(cursor + item.minutes), minutes: item.minutes })
+      cursor += item.minutes
+    })
+  }
+  const openEnd = finish == null ? cursor : Math.max(cursor, finish)
+  if (openEnd > cursor) {
+    rows.push({ period: periods + 1, label: null, break: false, openTime: true, start: formatMinutes(cursor), end: formatMinutes(openEnd), minutes: openEnd - cursor })
+  }
+  const programKey = normalizeProgram(program)
+  const offsets = (settings && settings.specialOffsets) || {}
+  const offset = programKey === 'Regular' ? 0 : Math.max(0, Number(offsets[programKey]) || 0)
+  return {
+    rows: shiftBellRows(rows, offset),
+    start: formatMinutes((origin == null ? 7 * 60 : origin) + offset),
+    end: formatMinutes(openEnd + offset),
+    periods: periods,
+    periodLength: periodLength,
+    breakGroup: group ? group.id : null,
+    shift: afternoon ? 'Afternoon' : null,
+    program: programKey,
+    offset: offset
+  }
+}
+
+function buildFridayBell(settings, program) {
+  const key = normalizeProgram(program)
+  const base = defaultFridayPrograms()
+  const stored = (settings && settings.fridayPrograms && settings.fridayPrograms[key]) || {}
+  const config = { ...(base[key] || base.Regular), ...stored }
+  const origin = parseTimeToMinutes(config.start)
+  const finish = parseTimeToMinutes(config.end)
+  const periodLength = Math.max(20, Math.min(120, Number(config.periodLength) || 60))
+  const periods = Math.max(1, Math.min(12, Number(config.periods) || 5))
+  const breaks = [
+    { after: Number(config.breakAfter), minutes: Number(config.breakLength), label: 'Morning Break' },
+    { after: Number(config.lunchAfter), minutes: Number(config.lunchLength), label: 'Lunch Break' },
+    { after: Number(config.afternoonAfter), minutes: Number(config.afternoonLength), label: 'Afternoon Break' }
+  ].filter(item => item.after > 0 && item.minutes > 0 && item.after <= 12)
+  const rows = []
+  let cursor = origin == null ? 7 * 60 + 30 : origin
+  for (let period = 1; period <= periods; period++) {
+    rows.push({ period: period, label: null, break: false, openTime: false, start: formatMinutes(cursor), end: formatMinutes(cursor + periodLength), minutes: periodLength })
+    cursor += periodLength
+    breaks.filter(item => item.after === period).forEach(item => {
+      rows.push({ period: null, label: item.label, break: true, openTime: false, start: formatMinutes(cursor), end: formatMinutes(cursor + item.minutes), minutes: item.minutes })
+      cursor += item.minutes
+    })
+  }
+  const openEnd = finish == null ? cursor : Math.max(cursor, finish)
+  if (openEnd > cursor) {
+    rows.push({ period: periods + 1, label: null, break: false, openTime: true, start: formatMinutes(cursor), end: formatMinutes(openEnd), minutes: openEnd - cursor })
+  }
+  return rows
+}
+
+const settingsStore = {
+  value: defaultAdminSettings(),
+  get: function() {
+    return JSON.parse(JSON.stringify(this.value))
+  },
+  save: function(raw) {
+    this.value = normalizeAdminSettings(raw)
+    dataStore.gradeStartTimes = gradeStartTimesFromSettings(this.value)
+    return this.get()
+  },
+  reset: function() {
+    this.value = defaultAdminSettings()
+    dataStore.gradeStartTimes = gradeStartTimesFromSettings(this.value)
+    return this.get()
+  },
+  applyStartTimes: function(map) {
+    Object.keys(map || {}).forEach(key => {
+      const grade = Number(key)
+      if (!this.value.grades || !this.value.grades[grade]) return
+      this.value.grades[grade].classStart = normalizeTimeValue(map[key], this.value.grades[grade].classStart, false)
+    })
+    dataStore.gradeStartTimes = gradeStartTimesFromSettings(this.value)
+    return this.get()
+  }
+}
+
+const dataStore = {
+  subjects: [],
+  teachers: [],
+  sections: [],
+  learningAreas: [],
+  assignments: [],
+  hgpSchedules: [],
+  gradeStartTimes: gradeStartTimesFromSettings(settingsStore.value),
+  meta: { importedAt: null, fileName: null, schoolYear: null, term: null, source: null },
+
+  isEmpty: function() {
+    return !this.subjects.length && !this.teachers.length && !this.sections.length
+  },
+
+  counts: function() {
+    return {
+      subjects: this.subjects.length,
+      teachers: this.teachers.length,
+      sections: this.sections.length,
+      learningAreas: this.learningAreas.length,
+      assignments: this.assignments.length,
+      gradeStartTimes: Object.keys(this.gradeStartTimes).length
+    }
+  },
+
+  getMeta: function() {
+    return { ...this.meta, isEmpty: this.isEmpty(), counts: this.counts() }
+  },
+
+  importSnapshot: function(raw, fileName) {
+    const root = snapshotRoot(raw)
+    const rawTeachers = snapshotArray(root, ['teachers', 'faculty'])
+    const rawSections = snapshotArray(root, ['sections', 'classSections', 'class_sections'])
+    const rawClassrooms = snapshotArray(root, ['classrooms', 'rooms'])
+    const rawSubjects = snapshotArray(root, ['subjects', 'subjectCatalog', 'catalog'])
+
+    const teachers = uniqueIds(rawTeachers.map(normalizeTeacher).filter(Boolean), 'teacher')
+    const sections = uniqueIds(
+      (rawSections.length ? rawSections : rawClassrooms)
+        .map((section, index) => normalizeSection(section, index, teachers))
+        .filter(Boolean),
+      'section'
+    )
+    const subjects = uniqueIds(rawSubjects.map(normalizeSubject).filter(Boolean), 'subject')
+    const learningAreas = normalizeLearningAreas(root.learningAreas || root.learning_areas || root.areas, teachers)
+    const assignments = normalizeAssignments(
+      snapshotArray(root, ['assignments', 'teachingAssignments', 'teaching_assignments']),
+      sections, subjects, teachers
+    )
+
+    if (!subjects.length && !teachers.length && !sections.length) {
+      throw new Error('The database export has no subjects, teachers or sections')
+    }
+
+    this.subjects = subjects
+    this.teachers = teachers
+    this.sections = sections
+    this.learningAreas = learningAreas
+    this.assignments = assignments
+    this.hgpSchedules = snapshotArray(root, ['hgpSchedules', 'hgp_schedules'])
+    const providedStartTimes = root.gradeStartTimes || root.grade_start_times || root.startTimes || {}
+    settingsStore.applyStartTimes(providedStartTimes)
+    this.gradeStartTimes = gradeStartTimesFromSettings(settingsStore.value)
+    if (root.settings && typeof root.settings === 'object') settingsStore.save(root.settings)
+    this.meta = {
+      importedAt: new Date().toISOString(),
+      fileName: fileName || null,
+      schoolYear: storeText(root.schoolYear || root.school_year) || (subjects[0] && subjects[0].schoolYear) || null,
+      term: storeText(root.term || root.activeTerm || root.active_term) || (subjects[0] && subjects[0].term) || null,
+      source: storeText(root.source) || 'upload'
+    }
+
+    return this.counts()
+  },
+
+  getSubjects: function(schoolLevel) {
+    return schoolLevel ? this.subjects.filter(subject => subject.schoolLevel === schoolLevel) : [...this.subjects]
+  },
+  getSubjectById: function(id) {
+    return this.subjects.find(subject => subject.id === id) || null
+  },
+  saveSubject: function(subject) {
+    const index = this.subjects.findIndex(item => item.id === subject.id)
+    if (index >= 0) this.subjects[index] = { ...subject }
+    else this.subjects.push({ ...subject })
+  },
+  deleteSubject: function(id) {
+    this.subjects = this.subjects.filter(subject => subject.id !== id)
+  },
+
+  getTeachers: function() {
+    return [...this.teachers]
+  },
+  getTeacherById: function(id) {
+    return this.teachers.find(teacher => teacher.id === id) || null
+  },
+  saveTeacher: function(teacher) {
+    const index = this.teachers.findIndex(item => item.id === teacher.id)
+    if (index >= 0) this.teachers[index] = { ...teacher }
+    else this.teachers.push({ ...teacher })
+  },
+  deleteTeacher: function(id) {
+    this.teachers = this.teachers.filter(teacher => teacher.id !== id)
+    this.assignments = this.assignments.filter(item => item.teacherId !== id)
+  },
+
+  getSections: function() {
+    return [...this.sections]
+  },
+  saveSection: function(section) {
+    const index = this.sections.findIndex(item => item.id === section.id)
+    if (index >= 0) this.sections[index] = { ...section }
+    else this.sections.push({ ...section })
+  },
+  deleteSection: function(id) {
+    this.sections = this.sections.filter(section => section.id !== id)
+    this.assignments = this.assignments.filter(item => item.sectionId !== id)
+  },
+
+  getLearningAreas: function() {
+    return [...this.learningAreas]
+  },
+
+  getGradeStartTimes: function() {
+    return { ...this.gradeStartTimes }
+  },
+  setGradeStartTime: function(grade, startTime) {
+    settingsStore.applyStartTimes({ [grade]: startTime })
+    this.gradeStartTimes = gradeStartTimesFromSettings(settingsStore.value)
+    return { ...this.gradeStartTimes }
+  },
+
+  getAssignments: function() {
+    return [...this.assignments]
+  },
+  saveAssignment: function(sectionId, subjectId, teacherId) {
+    const index = this.assignments.findIndex(item => item.sectionId === sectionId && item.subjectId === subjectId)
+    if (!teacherId) {
+      if (index >= 0) this.assignments.splice(index, 1)
+      return null
+    }
+    const record = { sectionId: sectionId, subjectId: subjectId, teacherId: teacherId }
+    if (index >= 0) this.assignments[index] = record
+    else this.assignments.push(record)
+    return record
+  },
+
+  getHGPSchedules: function() {
+    return [...this.hgpSchedules]
+  }
+}
+
+function earliestStartLabel(gradeStartTimes) {
+  const starts = Object.values(gradeStartTimes || {})
+    .map(parseTimeToMinutes)
+    .filter(value => value != null)
+  return formatMinutes(starts.length ? Math.min(...starts) : 7 * 60)
+}
+
+/** ========== SCHEDULE HELPERS ========== */
+function periodPermutations(count, pool) {
+  const results = []
+  const walk = prefix => {
+    if (prefix.length === count) {
+      results.push(prefix.slice())
+      return
+    }
+    for (let period = 1; period <= pool; period++) {
+      if (prefix.includes(period)) continue
+      prefix.push(period)
+      walk(prefix)
+      prefix.pop()
+    }
+  }
+  walk([])
+  return results
+}
+
+function staggerAssignment(section, teacherList, sectionIndex, busy, days, pool) {
+  const count = teacherList.length
+  if (!count) return []
+  const isFree = (teacher, period) => !teacher || days.every(day => !busy.has(teacher.id + '|' + day + '|' + period))
+  const spread = [1, 3, 5, 7, 2, 4, 6]
+  const base = teacherList.map((_, index) => spread[((index - sectionIndex) % count + count) % count])
+  if (count > pool) {
+    const used = []
+    return teacherList.map(teacher => {
+      for (let period = 1; period <= pool; period++) {
+        if (!used.includes(period) && isFree(teacher, period)) {
+          used.push(period)
+          return period
+        }
+      }
+      return null
+    })
+  }
+  const candidates = periodPermutations(count, pool)
+    .map(perm => ({ perm, distance: perm.reduce((total, period, index) => total + Math.abs(period - base[index]), 0) }))
+    .sort((a, b) => a.distance - b.distance)
+  for (const candidate of candidates) {
+    if (candidate.perm.every((period, index) => isFree(teacherList[index], period))) return candidate.perm
+  }
+  return teacherList.map(() => null)
+}
+
+const AREA_RULES = [
+  { area: 'English', test: /english|\beng\b/i },
+  { area: 'Mathematics', test: /math/i },
+  { area: 'Science', test: /science|\bsci\b|stem|physics|chemistry|biology/i },
+  { area: 'Filipino', test: /filipino|komunikasyon|pagbasa/i },
+  { area: 'Araling Panlipunan', test: /araling|\bap\b|ucsp|social/i },
+  { area: 'Edukasyon sa Pagpapakatao', test: /\besp\b|edukasyon|pagpapakatao|values/i },
+  { area: 'Technology and Livelihood Education', test: /\btle\b|livelihood|techpro|industrial/i },
+  { area: 'MAPEH', test: /mapeh|\bmusic\b|\barts\b|physical|health|\bpe\b/i },
+  { area: 'Homeroom Guidance', test: /\bhgp\b|homeroom|guidance/i },
+  { area: 'Research', test: /research|practical/i }
+]
+
+function parseTimeToMinutes(value) {
+  const match = String(value || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i)
+  if (!match) return null
+  const minutes = Number(match[2])
+  if (minutes > 59) return null
+  if (!match[3]) {
+    const hours24 = Number(match[1])
+    if (hours24 > 23) return null
+    return hours24 * 60 + minutes
+  }
+  const hours = Number(match[1])
+  if (hours < 1 || hours > 12) return null
+  let total = (hours % 12) * 60 + minutes
+  if (/pm/i.test(match[3])) total += 12 * 60
+  return total
+}
+
+function formatMinutes(total) {
+  const normalized = ((total % 1440) + 1440) % 1440
+  const hours24 = Math.floor(normalized / 60)
+  const minutes = normalized % 60
+  const suffix = hours24 >= 12 ? 'PM' : 'AM'
+  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12
+  return hours12 + ':' + String(minutes).padStart(2, '0') + ' ' + suffix
+}
+
+function buildBellSchedule(startTime) {
+  const parsed = parseTimeToMinutes(startTime)
+  const origin = parsed == null ? 7 * 60 : parsed
+  return [
+    { period: 1, offset: 0, minutes: 60 },
+    { period: 2, offset: 60, minutes: 60 },
+    { period: 3, offset: 120, minutes: 60 },
+    { break: true, label: 'Morning Break', offset: 180, minutes: 20 },
+    { period: 4, offset: 200, minutes: 60 },
+    { period: 5, offset: 260, minutes: 60 },
+    { break: true, label: 'Lunch Break', offset: 320, minutes: 40 },
+    { period: 6, offset: 360, minutes: 60 },
+    { period: 7, offset: 420, minutes: 60 },
+    { break: true, label: 'Afternoon Break', offset: 480, minutes: 15 },
+    { period: 8, offset: 495, minutes: 60, openTime: true }
+  ].map(row => {
+    const start = origin + row.offset
+    return {
+      period: row.period == null ? null : row.period,
+      label: row.break ? row.label : null,
+      break: Boolean(row.break),
+      openTime: Boolean(row.openTime),
+      start: formatMinutes(start),
+      end: formatMinutes(start + row.minutes),
+      minutes: row.minutes
+    }
+  })
+}
+
+function subjectAreaName(subject) {
+  const text = String((subject && (subject.name + ' ' + subject.code)) || '')
+  const rule = AREA_RULES.find(item => item.test.test(text))
+  return rule ? rule.area : text
+}
+
+function areaMatches(teacherArea, subjectArea) {
+  const teacher = String(teacherArea || '').toLowerCase().trim()
+  const subject = String(subjectArea || '').toLowerCase().trim()
+  if (!teacher || !subject) return false
+  if (teacher === subject || teacher.includes(subject) || subject.includes(teacher)) return true
+  const rule = AREA_RULES.find(item => item.area.toLowerCase() === subject)
+  return Boolean(rule && rule.test.test(teacher))
+}

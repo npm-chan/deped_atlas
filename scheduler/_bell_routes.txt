@@ -1,0 +1,95 @@
+      // GET /api/bell-schedule - Eight-period bell times for a grade level
+      if (path === '/api/bell-schedule' && method === 'GET') {
+        const gradeStartTimes = integration.getGradeStartTimes ? await integration.getGradeStartTimes() : {}
+        const grade = Number(url.searchParams.get('grade')) || 7
+        const startTime = gradeStartTimes[grade] || '7:00 AM'
+        return new Response(JSON.stringify({
+          success: true,
+          grade,
+          startTime,
+          gradeStartTimes,
+          bellSchedule: buildBellSchedule(startTime)
+        }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // GET /api/admin/grade-start-times - Class start time per grade level
+      if (path === '/api/admin/grade-start-times' && method === 'GET') {
+        const gradeStartTimes = integration.getGradeStartTimes ? await integration.getGradeStartTimes() : {}
+        return new Response(JSON.stringify({ success: true, gradeStartTimes }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // POST /api/admin/grade-start-times - Admin edits a grade's class start time
+      if (path === '/api/admin/grade-start-times' && method === 'POST') {
+        try {
+          const body = await request.json()
+          const grade = Number(body.grade)
+          const startTime = String(body.startTime || '').trim().replace(/\s+/g, ' ').toUpperCase()
+          if (!grade || grade < 7 || grade > 12) {
+            return new Response(JSON.stringify({ error: 'A grade level from 7 to 12 is required' }), {
+              status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+          if (parseTimeToMinutes(startTime) == null) {
+            return new Response(JSON.stringify({ error: 'startTime must look like 7:00 AM' }), {
+              status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+          const gradeStartTimes = await integration.setGradeStartTime(grade, startTime)
+          return new Response(JSON.stringify({
+            success: true,
+            grade,
+            startTime,
+            gradeStartTimes,
+            bellSchedule: buildBellSchedule(startTime)
+          }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // GET /api/assignments - Teacher assignments per section and subject
+      if (path === '/api/assignments' && method === 'GET') {
+        const assignments = integration.getAssignments ? await integration.getAssignments() : []
+        return new Response(JSON.stringify({ success: true, assignments }), {
+          headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+      }
+
+      // POST /api/assignments - Assign one teacher to one subject for one section
+      if (path === '/api/assignments' && method === 'POST') {
+        try {
+          const body = await request.json()
+          const sectionId = String(body.sectionId || '').trim()
+          const subjectId = String(body.subjectId || '').trim()
+          const teacherId = body.teacherId ? String(body.teacherId).trim() : null
+          if (!sectionId || !subjectId) {
+            return new Response(JSON.stringify({ error: 'sectionId and subjectId are required' }), {
+              status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+          if (teacherId) {
+            const teacher = await integration.getTeacherById(teacherId)
+            if (!teacher) {
+              return new Response(JSON.stringify({ error: 'Teacher not found' }), {
+                status: 404, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+              })
+            }
+          }
+          const assignment = await integration.saveAssignment(sectionId, subjectId, teacherId)
+          return new Response(JSON.stringify({ success: true, assignment }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }

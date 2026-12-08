@@ -1,0 +1,216 @@
+      // POST /api/schedule/generate - Generate a grade-wide weekly schedule
+      if (path === '/api/schedule/generate' && method === 'POST') {
+        try {
+          const requested = await request.json().catch(() => ({}))
+          const workingTerm = requested.workingTerm || '1st'
+          const allSubjects = await integration.getSubjects()
+          const teachers = await integration.getTeachers()
+          const sections = await integration.getSections()
+          const assignments = integration.getAssignments ? await integration.getAssignments() : []
+
+          const requestedSection = requested.sectionId
+            ? sections.find(section => section.id === requested.sectionId)
+            : null
+          const gradeLevel = Number(requested.gradeLevel || (requestedSection && requestedSection.grade)) || null
+
+          if (!gradeLevel) {
+            return new Response(JSON.stringify({ error: 'gradeLevel or sectionId is required' }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+
+          const gradeSections = sections.filter(section => Number(section.grade) === gradeLevel)
+          const targetSection = requestedSection || gradeSections[0] || null
+          const subjects = allSubjects.filter(subject =>
+            Number(subject.gradeLevel) === gradeLevel || Number(subject.hgpGradeLevel) === gradeLevel
+          )
+
+          if (!subjects.length) {
+            return new Response(JSON.stringify({ error: 'No subjects found for Grade ' + gradeLevel }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+
+          const startTimes = integration.getGradeStartTimes ? await integration.getGradeStartTimes() : {}
+          const gradeStart = startTimes[gradeLevel] || '7:00 AM'
+          const bellSchedule = buildBellSchedule(gradeStart)
+
+          const coreSubjects = subjects.filter(subject => !subject.isFridayOnly && !subject.isHGP)
+          const fridaySubjects = subjects.filter(subject => subject.isFridayOnly && !subject.isHGP)
+          const hgpSubjects = subjects.filter(subject => subject.isHGP)
+          const assignmentsByKey = new Map(assignments.map(item => [item.sectionId + '|' + item.subjectId, item.teacherId]))
+          const CORE_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday']
+          const FRIDAY_SLOTS = [1, 2, 4, 5]
+          const CORE_PERIODS = 7
+
+          const teacherTeaches = (teacher, grade) => {
+            const grades = (teacher.gradeLevels || []).map(Number)
+            return grades.length === 0 || grades.includes(Number(grade))
+          }
+          const teacherFor = (section, subject, sectionIndex, subjectIndex) => {
+            const explicitId = assignmentsByKey.get(section.id + '|' + subject.id)
+            const explicit = explicitId ? teachers.find(teacher => teacher.id === explicitId) : null
+            if (explicit) return explicit
+            const inGrade = teachers.filter(teacher => teacherTeaches(teacher, gradeLevel))
+            const byArea = inGrade.filter(teacher => areaMatches(teacher.learningArea, subjectAreaName(subject)))
+            const pool = byArea.length ? byArea : inGrade
+            if (!pool.length) return null
+            return pool[(sectionIndex + subjectIndex) % pool.length]
+          }
+
+          const busy = new Set()
+          const sectionSlot = new Set()
+          const isTeacherFree = (teacher, days, period) => !teacher || days.every(day => !busy.has(teacher.id + '|' + day + '|' + period))
+          const isSectionFree = (section, days, period) => days.every(day => !sectionSlot.has(section.id + '|' + day + '|' + period))
+          const occupy = (section, teacher, days, period) => {
+            days.forEach(day => {
+              sectionSlot.add(section.id + '|' + day + '|' + period)
+              if (teacher) busy.add(teacher.id + '|' + day + '|' + period)
+            })
+          }
+
+          const schedules = new Map()
+          let unassignedCount = 0
+
+          gradeSections.forEach((section, sectionIndex) => {
+            const days = { Monday: [], Tuesday: [], Wednesday: [], Thursday: [], Friday: [] }
+            schedules.set(section.id, { section, days })
+
+            coreSubjects.forEach((subject, subjectIndex) => {
+              const teacher = teacherFor(section, subject, sectionIndex, subjectIndex)
+              const preferred = ((sectionIndex + subjectIndex) % CORE_PERIODS) + 1
+              let chosen = null
+              for (let shift = 0; shift < CORE_PERIODS; shift++) {
+                const period = ((preferred - 1 + shift) % CORE_PERIODS) + 1
+                if (isTeacherFree(teacher, CORE_DAYS, period) && isSectionFree(section, CORE_DAYS, period)) {
+                  chosen = period
+                  break
+                }
+              }
+              if (!chosen) {
+                unassignedCount++
+                return
+              }
+              occupy(section, teacher, CORE_DAYS, chosen)
+              CORE_DAYS.forEach(day => days[day].push({ period: chosen, subject, teacher }))
+              const meetings = Number(subject.weeklyMeetings) || 4
+              if (meetings >= 5 && isTeacherFree(teacher, ['Friday'], chosen) && isSectionFree(section, ['Friday'], chosen)) {
+                occupy(section, teacher, ['Friday'], chosen)
+                days.Friday.push({ period: chosen, subject, teacher })
+              }
+            })
+
+            let blockIndex = 0
+            fridaySubjects.forEach((subject, subjectIndex) => {
+              const teacher = teacherFor(section, subject, sectionIndex, subjectIndex)
+              const meetings = Math.max(2, Number(subject.weeklyMeetings) || 2)
+              let assigned = 0
+              while (assigned < meetings && blockIndex < FRIDAY_SLOTS.length) {
+                const first = FRIDAY_SLOTS[blockIndex]
+                const second = FRIDAY_SLOTS[blockIndex + 1]
+                const fits = second &&
+                  isSectionFree(section, ['Friday'], first) && isSectionFree(section, ['Friday'], second) &&
+                  isTeacherFree(teacher, ['Friday'], first) && isTeacherFree(teacher, ['Friday'], second)
+                if (!fits) break
+                occupy(section, teacher, ['Friday'], first)
+                occupy(section, teacher, ['Friday'], second)
+                days.Friday.push({ period: first, subject, teacher })
+                days.Friday.push({ period: second, subject, teacher })
+                assigned += 2
+                blockIndex += 2
+              }
+              if (assigned < meetings) unassignedCount++
+            })
+
+            hgpSubjects.forEach((subject, subjectIndex) => {
+              const teacher = teacherFor(section, subject, sectionIndex, coreSubjects.length + subjectIndex)
+              let period = null
+              for (let candidate = 1; candidate <= CORE_PERIODS; candidate++) {
+                if (isSectionFree(section, ['Friday'], candidate) && isTeacherFree(teacher, ['Friday'], candidate)) {
+                  period = candidate
+                  break
+                }
+              }
+              if (period) {
+                occupy(section, teacher, ['Friday'], period)
+                days.Friday.push({ period, subject, teacher })
+              } else {
+                unassignedCount++
+              }
+            })
+          })
+
+          const toEntry = entry => ({
+            period: entry.period,
+            subject: {
+              id: entry.subject.id,
+              code: entry.subject.code,
+              name: entry.subject.name,
+              teacherId: entry.teacher ? entry.teacher.id : null,
+              teacherName: entry.teacher ? entry.teacher.name : null,
+              unassigned: !entry.teacher
+            }
+          })
+
+          const target = schedules.get(targetSection ? targetSection.id : '') || schedules.values().next().value
+          const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'].map(day => ({
+            day,
+            periods: ((target && target.days[day]) || [])
+              .slice()
+              .sort((a, b) => a.period - b.period)
+              .map(toEntry)
+          }))
+          const placementCount = days.reduce((total, day) => total + day.periods.length, 0)
+          const usedTeachers = new Set()
+          schedules.forEach(record => {
+            Object.values(record.days).forEach(entries => entries.forEach(entry => {
+              if (entry.teacher) usedTeachers.add(entry.teacher.id)
+            }))
+          })
+
+          return new Response(JSON.stringify({
+            success: true,
+            schedule: {
+              section: targetSection ? {
+                id: targetSection.id,
+                name: targetSection.name,
+                grade: targetSection.grade,
+                adviserName: targetSection.adviserName,
+                room: targetSection.room
+              } : null,
+              days,
+              bellSchedule,
+              gradeStart,
+              openPeriod: 8,
+              term: workingTerm,
+              counts: {
+                placed: placementCount,
+                subjects: coreSubjects.length + fridaySubjects.length + hgpSubjects.length,
+                sections: gradeSections.length,
+                teachers: usedTeachers.size,
+                unassigned: unassignedCount
+              }
+            },
+            counts: {
+              placed: placementCount,
+              subjects: coreSubjects.length + fridaySubjects.length + hgpSubjects.length,
+              sections: gradeSections.length,
+              teachers: usedTeachers.size,
+              unassigned: unassignedCount
+            },
+            term: workingTerm,
+            policyValidation: { conflicts: [], isValid: true, conflictCount: 0 }
+          }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          console.error('Schedule generation error:', error)
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+

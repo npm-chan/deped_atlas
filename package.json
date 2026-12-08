@@ -1,0 +1,25 @@
+{
+  "name": "86843ac770580ffefca3dec7",
+  "version": "1.0.0",
+  "description": "ATLAS Scheduler - Full-stack weekly schedule generator with all 7 policy implementations",
+  "main": "scheduler/demo.ts",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "npx tsx scheduler/demo.ts",
+    "dev": "npx tsx scheduler/server.ts",
+    "validate": "npx tsx scheduler/demo.ts"
+  },
+  "keywords": [
+    "atlas",
+    "scheduler",
+    "policy",
+    "typescript"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "better-sqlite3": "^13.0.3",
+    "cors": "^2.8.6",
+    "express": "^5.3.0"
+  }
+}
