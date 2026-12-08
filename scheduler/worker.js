@@ -2,7 +2,9 @@
 // Connects D1 SQL database to the Scheduler engine with all 7 policies
 // This is the intended deployment pattern for Freebuff Sites
 
-export default {
+import { createFreebuffAuth, isSameOriginRequest } from '@freebuff/auth'
+
+const app = {
   async fetch(request, env) {
     const url = new URL(request.url)
     const method = request.method
@@ -19,6 +21,41 @@ export default {
     // Handle OPTIONS preflight
     if (method === 'OPTIONS') {
       return new Response(null, { headers: corsHeaders })
+    }
+
+    // ========== ACCESS (Sign in with Freebuff) ==========
+    // Without auth configuration (browser-only mode, local runs) the workspace
+    // stays open exactly as before. Everywhere else the API is private: reads
+    // need a signed-in account and only an admin can change the workspace.
+    const authEnabled = Boolean(env && env.FREEBUFF_CLIENT_ID)
+    let currentUser = null
+    let currentRole = 'admin'
+    if (authEnabled && path.startsWith('/api/')) {
+      currentUser = await authUser(request)
+      if (!currentUser) {
+        return new Response(JSON.stringify({ error: 'Sign in required', code: 'auth' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders }
+        })
+      }
+      currentRole = await resolveMemberRole(env, currentUser)
+      const isWrite = method !== 'GET' && method !== 'HEAD'
+      if (isWrite && currentRole !== 'admin') {
+        return new Response(JSON.stringify({
+          error: 'Only an admin can change the workspace',
+          code: 'forbidden',
+          role: currentRole
+        }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders }
+        })
+      }
+      if (isWrite && !isSameOriginRequest(request, env.APP_ORIGIN)) {
+        return new Response(JSON.stringify({ error: 'Blocked: this change did not come from the ATLAS site', code: 'origin' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders }
+        })
+      }
     }
 
     try {
@@ -52,6 +89,64 @@ export default {
       const dbStatus = dataStore.isEmpty() ? 'empty' : 'ready'
 
       // ========== ROUTE HANDLERS ==========
+
+      // GET /api/me - Who is signed in, and what may they do
+      if (path === '/api/me' && method === 'GET') {
+        return new Response(JSON.stringify({
+          success: true,
+          authEnabled,
+          signedIn: Boolean(currentUser),
+          role: currentRole,
+          user: currentUser ? {
+            sub: currentUser.sub,
+            name: currentUser.name || null,
+            email: currentUser.email || null,
+            picture: currentUser.picture || null
+          } : null
+        }), {
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders }
+        })
+      }
+
+      // GET /api/my-load - The signed-in teacher's own teaching load
+      if (path === '/api/my-load' && method === 'GET') {
+        const member = currentUser ? await memberRecord(env, currentUser.sub) : null
+        const teacher = findTeacherForMember(dataStore.getTeachers(), member, currentUser)
+        if (!teacher) {
+          return new Response(JSON.stringify({
+            success: true,
+            linked: false,
+            teacher: null,
+            assignments: [],
+            message: 'Your account is not linked to a faculty record yet. Ask the admin to link it in Admin Settings.'
+          }), {
+            headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders }
+          })
+        }
+        const sections = dataStore.getSections()
+        const subjects = dataStore.getSubjects()
+        const assignments = dataStore.getAssignments()
+          .filter(item => item.teacherId === teacher.id)
+          .map(item => {
+            const section = sections.find(entry => entry.id === item.sectionId) || null
+            const subject = subjects.find(entry => entry.id === item.subjectId) || null
+            return {
+              sectionId: item.sectionId,
+              subjectId: item.subjectId,
+              section: section ? { id: section.id, name: section.name, grade: section.grade, room: section.room, shift: section.shift } : null,
+              subject: subject ? { id: subject.id, code: subject.code, name: subject.name, weeklyMeetings: subject.weeklyMeetings } : null
+            }
+          })
+        return new Response(JSON.stringify({
+          success: true,
+          linked: true,
+          teacher: { id: teacher.id, name: teacher.name, department: teacher.department, learningArea: teacher.learningArea, weeklyHours: teacher.weeklyHours },
+          assignments,
+          weeklyMeetings: assignments.reduce((total, item) => total + Number((item.subject && item.subject.weeklyMeetings) || 0), 0)
+        }), {
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders }
+        })
+      }
 
       // GET /api/health - Health check
       if (path === '/api/health' && method === 'GET') {
@@ -1123,6 +1218,55 @@ export default {
         }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
+      }
+
+      // GET /api/admin/members - Accounts that signed in, with roles
+      if (path === '/api/admin/members' && method === 'GET') {
+        if (currentRole !== 'admin') {
+          return new Response(JSON.stringify({ error: 'Only an admin can manage accounts' }), {
+            status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+        const members = env && env.DB ? await listMembers(env) : []
+        return new Response(JSON.stringify({ success: true, authEnabled, members }), {
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders }
+        })
+      }
+
+      // POST /api/admin/members/:sub - Change a role or link a faculty record
+      if (path.match(/^\/api\/admin\/members\/[^/]+$/) && method === 'POST') {
+        if (currentRole !== 'admin') {
+          return new Response(JSON.stringify({ error: 'Only an admin can manage accounts' }), {
+            status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+        try {
+          const body = await request.json()
+          const sub = decodeURIComponent(path.split('/')[4])
+          const role = body && body.role ? String(body.role) : null
+          const teacherId = body && body.teacherId !== undefined ? (body.teacherId || null) : undefined
+          if (role && role !== 'admin' && role !== 'teacher') {
+            return new Response(JSON.stringify({ error: 'role must be admin or teacher' }), {
+              status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+          if (env && env.DB) {
+            await ensureMembersTable(env)
+            if (role) {
+              await env.DB.prepare('UPDATE members SET role = ? WHERE sub = ?').bind(role, sub).run()
+            }
+            if (teacherId !== undefined) {
+              await env.DB.prepare('UPDATE members SET teacher_id = ? WHERE sub = ?').bind(teacherId, sub).run()
+            }
+          }
+          return new Response(JSON.stringify({ success: true, members: env && env.DB ? await listMembers(env) : [] }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
       }
 
       // GET /api/admin/history - Recently saved versions of the workspace
@@ -2225,4 +2369,131 @@ function areaMatches(teacherArea, subjectArea) {
   if (teacher === subject || teacher.includes(subject) || subject.includes(teacher)) return true
   const rule = AREA_RULES.find(item => item.area.toLowerCase() === subject)
   return Boolean(rule && rule.test.test(teacher))
+}
+
+/** ========== ACCOUNTS AND ACCESS (Sign in with Freebuff) ========== */
+/**
+ * One auth instance per isolate caches discovery and signing keys. It is only
+ * created when the deployment has a client id, so browser-only and local runs
+ * keep working without sign-in.
+ */
+let authInstance = null
+let authWrapped = null
+
+function getAuth(env) {
+  if (!env || !env.FREEBUFF_CLIENT_ID) return null
+  if (!authInstance) {
+    authInstance = createFreebuffAuth({
+      clientId: env.FREEBUFF_CLIENT_ID,
+      issuer: env.FREEBUFF_ISSUER || 'https://freebuff.com/oidc',
+      baseUrl: String(env.APP_ORIGIN || '').replace(/\/$/, '')
+    })
+  }
+  if (!authWrapped) {
+    const auth = authInstance
+    authWrapped = auth.wrap((request, requestEnv) => app.fetch(request, requestEnv))
+  }
+  return authWrapped
+}
+
+async function authUser(request) {
+  if (!authInstance) return null
+  try {
+    return await authInstance.getUser(request)
+  } catch (error) {
+    console.error('Auth lookup failed:', error.message)
+    return null
+  }
+}
+
+async function ensureMembersTable(env) {
+  await env.DB.prepare(
+    'CREATE TABLE IF NOT EXISTS members (sub TEXT PRIMARY KEY, name TEXT, email TEXT, picture TEXT, role TEXT NOT NULL, teacher_id TEXT, created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL)'
+  ).run()
+}
+
+async function memberRecord(env, sub) {
+  if (!env || !env.DB || !sub) return null
+  try {
+    await ensureMembersTable(env)
+    return await env.DB.prepare('SELECT sub, name, email, role, teacher_id FROM members WHERE sub = ?').bind(sub).first()
+  } catch (error) {
+    console.error('Member lookup failed:', error.message)
+    return null
+  }
+}
+
+/**
+ * The first account to sign in administers the workspace; everyone after that
+ * starts as a teacher until an admin changes the role.
+ */
+async function resolveMemberRole(env, user) {
+  if (!env || !env.DB || !user) return 'admin'
+  try {
+    await ensureMembersTable(env)
+    const now = new Date().toISOString()
+    const existing = await env.DB.prepare('SELECT role FROM members WHERE sub = ?').bind(user.sub).first()
+    if (existing) {
+      await env.DB.prepare('UPDATE members SET name = ?, email = ?, picture = ?, last_seen_at = ? WHERE sub = ?')
+        .bind(user.name || null, user.email || null, user.picture || null, now, user.sub)
+        .run()
+      return existing.role || 'teacher'
+    }
+    const total = await env.DB.prepare('SELECT COUNT(*) AS total FROM members').first()
+    const first = !total || Number(total.total) === 0
+    const role = first ? 'admin' : 'teacher'
+    await env.DB.prepare(
+      'INSERT INTO members (sub, name, email, picture, role, teacher_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)'
+    ).bind(user.sub, user.name || null, user.email || null, user.picture || null, role, now, now).run()
+    return role
+  } catch (error) {
+    console.error('Member role lookup failed:', error.message)
+    return 'teacher'
+  }
+}
+
+async function listMembers(env) {
+  try {
+    await ensureMembersTable(env)
+    const rows = await env.DB.prepare(
+      'SELECT sub, name, email, role, teacher_id, created_at, last_seen_at FROM members ORDER BY created_at ASC'
+    ).all()
+    return (rows && rows.results ? rows.results : []).map(row => ({
+      sub: row.sub,
+      name: row.name,
+      email: row.email,
+      role: row.role,
+      teacherId: row.teacher_id,
+      createdAt: row.created_at,
+      lastSeenAt: row.last_seen_at
+    }))
+  } catch (error) {
+    console.error('Member list failed:', error.message)
+    return []
+  }
+}
+
+/** Links a signed-in account to a faculty record, by explicit link or by name. */
+function findTeacherForMember(teachers, member, user) {
+  if (!teachers || !teachers.length) return null
+  if (member && member.teacher_id) {
+    const linked = teachers.find(teacher => teacher.id === member.teacher_id)
+    if (linked) return linked
+  }
+  const name = String((user && user.name) || (member && member.name) || '').trim().toLowerCase()
+  if (!name) return null
+  const exact = teachers.find(teacher => String(teacher.name || '').trim().toLowerCase() === name)
+  if (exact) return exact
+  return teachers.find(teacher => {
+    const candidate = String(teacher.name || '').trim().toLowerCase()
+    return candidate.length > 3 && (name.indexOf(candidate) !== -1 || candidate.indexOf(name) !== -1)
+  }) || null
+}
+
+export default {
+  fetch(request, env, ctx) {
+    const wrapped = getAuth(env)
+    if (wrapped) return wrapped(request, env)
+    return app.fetch(request, env, ctx)
+  }
 }

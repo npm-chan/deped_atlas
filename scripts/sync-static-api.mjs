@@ -1,8 +1,29 @@
-// Copies the Worker module into public/ so the static build can run the same
-// API in the browser (see public/atlas-standalone.js).
-import { readFileSync, writeFileSync } from "node:fs";
+// Builds both artifacts from the single Worker source:
+//   dist/worker.js       - the deployed Worker (bundles @freebuff/auth)
+//   public/atlas-api.js  - the browser-only module used when no server answers
+import { build } from "esbuild";
 
-const source = readFileSync("scheduler/worker.js", "utf8");
-const header = "// Generated from scheduler/worker.js by `npm run build:static`. Do not edit by hand.\n";
-writeFileSync("public/atlas-api.js", header + source);
-console.log("public/atlas-api.js updated from scheduler/worker.js");
+const banner = "// Generated from scheduler/worker.js by `npm run build:static`. Do not edit by hand.";
+
+await build({
+  entryPoints: ["scheduler/worker.js"],
+  bundle: true,
+  format: "esm",
+  platform: "neutral",
+  target: "es2022",
+  outfile: "dist/worker.js",
+  banner: { js: banner }
+});
+
+await build({
+  entryPoints: ["scheduler/worker.js"],
+  bundle: true,
+  format: "esm",
+  platform: "browser",
+  target: "es2022",
+  outfile: "public/atlas-api.js",
+  alias: { "@freebuff/auth": "./scripts/auth-stub.js" },
+  banner: { js: banner }
+});
+
+console.log("built dist/worker.js and public/atlas-api.js");
