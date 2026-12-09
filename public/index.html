@@ -1432,40 +1432,12 @@
     }
 
     async function initSession() {
-      try {
-        state.me = await api("/me");
-        state.authRequired = false;
-        return true;
-      } catch (error) {
-        if (/sign in required/i.test(error.message)) {
-          state.authRequired = true;
-          const gate = document.getElementById("authGate");
-          if (gate) gate.style.display = "block";
-          const shell = document.querySelector(".shell");
-          if (shell) shell.style.display = "none";
-          const fab = document.getElementById("assistantBtn");
-          if (fab) fab.style.display = "none";
-          const link = document.getElementById("signInLink");
-          const remote = window.ATLAS_API_MODE === "remote" ? String(window.ATLAS_REMOTE_API || "") : "";
-          if (remote) {
-            // Cookies belong to the shared ATLAS site, so signing in has to
-            // happen there. The static copy only points the way.
-            const origin = remote.replace(/\/api\/?$/, "");
-            if (link) link.href = origin + "/auth/freebuff/signin?returnTo=" + encodeURIComponent("/");
-            ["signInForm", "signUpForm", "authSwitch"].forEach(id => {
-              const el = document.getElementById(id);
-              if (el) el.style.display = "none";
-            });
-            const note = document.getElementById("authNote");
-            if (note) note.textContent = "Signing in opens the shared ATLAS site, where the school workspace lives.";
-            return false;
-          }
-          showAuthPanel("signin");
-          return false;
-        }
-        state.me = null;
-        return true;
-      }
+      // No sign-in required - show the app shell immediately as guest admin
+      state.me = { signedIn: true, authEnabled: true, provider: "guest", role: "admin", user: { name: "Super Admin", email: null } };
+      state.authRequired = false;
+      const gate = document.getElementById("authGate");
+      if (gate) gate.style.display = "none";
+      return true;
     }
 
     function applyIdentity() {
