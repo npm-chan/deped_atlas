@@ -79,7 +79,13 @@ const app = {
       // A second writer is refused instead of silently overwriting the first.
       const persistAfterChange = async () => {
         if (!env || !env.DB) return false
-        const actor = (request.headers.get('x-atlas-actor') || 'Workspace').slice(0, 80)
+        // Use the current user's name if logged in, otherwise 'Workspace'
+        let actor = 'Workspace'
+        if (currentUser && currentUser.name) {
+          actor = currentUser.name.slice(0, 80)
+        } else if (request.headers.get('x-atlas-actor')) {
+          actor = request.headers.get('x-atlas-actor').slice(0, 80)
+        }
         const result = await saveWorkspace(env, actor, actionLabel(method, path))
         return Boolean(result && result.conflict)
       }
