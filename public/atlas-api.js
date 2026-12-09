@@ -198,6 +198,59 @@ var app = {
           headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store", ...corsHeaders }
         });
       }
+      if (path.startsWith("/api/recovery/") && method === "GET") {
+        const code = String(request.headers.get("x-recovery-code") || "");
+        if (!code) return authJson({ error: "Missing recovery code" }, 400);
+        try {
+          await ensureAccountsTable(env);
+          await ensureRecoveryTable(env);
+          const row = await env.DB.prepare(
+            "SELECT account_id, used, expires_at FROM recovery_codes WHERE code = ?"
+          ).bind(code).first();
+          if (!row) return authJson({ error: "Invalid recovery code" }, 404);
+          if (row.used) return authJson({ error: "This code has already been used" }, 400);
+          if (new Date(row.expires_at).getTime() < Date.now()) {
+            await env.DB.prepare("DELETE FROM recovery_codes WHERE code = ?").bind(code).run();
+            return authJson({ error: "This code has expired" }, 410);
+          }
+          await env.DB.prepare("UPDATE recovery_codes SET used = ? WHERE code = ?").bind(true, code).run();
+          const account = { sub: "acct:" + row.account_id, name: null, email: null, picture: null, provider: "account" };
+          const role = await resolveMemberRole(env, account);
+          const token = await startSession(env, row.account_id);
+          return authJson({ success: true, signedIn: true, user: account, role, provider: "account", token }, 200, {
+            "Set-Cookie": sessionCookie(token, SESSION_SECONDS)
+          });
+        } catch (error) {
+          return authJson({ error: "Could not validate recovery code: " + error.message }, 500);
+        }
+      }
+      if (path === "/api/recovery/request" && method === "POST") {
+        if (!authEnabled || !env || !env.DB) {
+          return authJson({ error: "Recovery is not available on this deployment" }, 400);
+        }
+        const body = await request.json().catch(() => ({}));
+        const email = String(body.email || "").trim().toLowerCase();
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return authJson({ error: "Enter a valid email address" }, 400);
+        try {
+          await ensureAccountsTable(env);
+          await ensureRecoveryTable(env);
+          const accountRow = await env.DB.prepare(
+            "SELECT id, name, email FROM accounts WHERE email = ?"
+          ).bind(email).first();
+          if (!accountRow) return authJson({ error: "No account found with that email" }, 404);
+          const member = await env.DB.prepare("SELECT role FROM members WHERE sub = ?").bind("acct:" + accountRow.id).first();
+          if (!member || member.role !== "admin") return authJson({ error: "That account is not an admin" }, 403);
+          const code = randomToken(8).toUpperCase();
+          const now = (/* @__PURE__ */ new Date()).toISOString();
+          const expires = new Date(Date.now() + 15 * 60 * 1e3).toISOString();
+          await env.DB.prepare(
+            "INSERT OR REPLACE INTO recovery_codes (code, account_id, used, created_at, expires_at) VALUES (?, ?, ?, ?, ?)"
+          ).bind(code, accountRow.id, false, now, expires).run();
+          return authJson({ success: true, code, expiresAt: expires, note: "Code valid for 15 minutes. In production, this would be emailed." });
+        } catch (error) {
+          return authJson({ error: "Could not request recovery: " + error.message }, 500);
+        }
+      }
       if (path === "/api/my-load" && method === "GET") {
         const member = currentUser ? await memberRecord(env, currentUser.sub) : null;
         const teacher = findTeacherForMember(dataStore.getTeachers(), member, currentUser);
