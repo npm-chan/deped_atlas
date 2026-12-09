@@ -1378,7 +1378,7 @@
       if (toSignUp) toSignUp.style.display = which === "signup" ? "none" : "";
       if (toSignIn) toSignIn.style.display = which === "signup" ? "" : "none";
       const note = document.getElementById("authNote");
-      if (note && !window.ATLAS_REMOTE_API) {
+      if (note && window.ATLAS_API_MODE !== "remote") {
         note.textContent = which === "signup"
           ? "Use your school email and a password of 8 characters or more. The first account administers the workspace."
           : "Sign in with the email and password you used to create your ATLAS account.";
