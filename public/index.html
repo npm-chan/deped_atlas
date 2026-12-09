@@ -387,6 +387,8 @@
         <input class="input" id="signUpEmail" name="email" type="email" autocomplete="username" required>
         <label class="auth-label" for="signUpPassword">Password</label>
         <input class="input" id="signUpPassword" name="password" type="password" autocomplete="new-password" minlength="8" required>
+        <label class="auth-label" for="signUpSetupCode">Setup code</label>
+        <input class="input" id="signUpSetupCode" name="setupCode" type="text" placeholder="required for first admin">
         <div class="auth-error" id="signUpError" role="alert"></div>
         <button class="btn btn-primary" type="submit">Create account</button>
       </form>
@@ -2415,7 +2417,8 @@
       submitAccount("/auth/signup", {
         name: document.getElementById("signUpName").value.trim(),
         email: document.getElementById("signUpEmail").value.trim(),
-        password: document.getElementById("signUpPassword").value
+        password: document.getElementById("signUpPassword").value,
+        setupCode: document.getElementById("signUpSetupCode").value.trim()
       }, "signUpError");
     });
     document.getElementById("assistantBtn").addEventListener("click", openAssistant);

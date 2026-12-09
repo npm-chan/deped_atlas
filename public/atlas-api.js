@@ -111,11 +111,20 @@ var app = {
         const name = String(body.name || "").trim().slice(0, 80);
         const email = String(body.email || "").trim().toLowerCase();
         const password = String(body.password || "");
+        const setupCode = String(body.setupCode || "").trim();
         if (name.length < 2) return authJson({ error: "Enter your full name" }, 400);
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return authJson({ error: "Enter a valid email address" }, 400);
         if (password.length < 8) return authJson({ error: "Use a password with at least 8 characters" }, 400);
         try {
           await ensureAccountsTable(env);
+          const memberCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM members").first();
+          const isFirstAccount = !memberCount || Number(memberCount.total) === 0;
+          if (isFirstAccount) {
+            const expectedCode = env.ADMIN_SETUP_CODE || "";
+            if (!setupCode || setupCode !== expectedCode) {
+              return authJson({ error: "Setup code required for first admin account. Ask the site admin for the code." }, 403);
+            }
+          }
           const taken = await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind(email).first();
           if (taken) return authJson({ error: "That email already has an account. Sign in instead." }, 409);
           const salt = randomToken(16);
@@ -126,7 +135,10 @@ var app = {
           ).bind(email, name, passwordHash, salt, now, now).run();
           const saved = await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind(email).first();
           const account = { sub: "acct:" + saved.id, name, email, picture: null, provider: "account" };
-          const role = await resolveMemberRole(env, account);
+          const role = isFirstAccount ? "admin" : "teacher";
+          await env.DB.prepare(
+            "INSERT INTO members (sub, name, email, picture, role, teacher_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)"
+          ).bind(account.sub, name, email, null, role, now, now).run();
           const token = await startSession(env, saved.id);
           return authJson({ success: true, signedIn: true, user: account, role, provider: "account" }, 200, {
             "Set-Cookie": sessionCookie(token, SESSION_SECONDS)
