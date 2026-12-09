@@ -259,10 +259,6 @@
 
     /* Toasts */
     .toast-host { position: fixed; right: 18px; bottom: 74px; z-index: 70; display: flex; flex-direction: column; gap: 7px; }
-    .auth-gate { position: fixed; inset: 0; z-index: 60; background: var(--bg); overflow: auto; display: none; }
-    .auth-gate .card { max-width: 440px; margin: 72px auto; text-align: center; padding: 28px 24px; }
-    .auth-gate h2 { font-size: 18px; margin-bottom: 6px; }
-    .auth-gate .btn { margin-top: 16px; display: inline-block; }
     .auth-card .auth-form { margin-top: 16px; text-align: left; display: grid; gap: 4px; }
     .auth-label { font-size: 11px; font-weight: 600; color: #5b7186; margin-top: 8px; }
     .auth-card .input { width: 100%; }
@@ -365,47 +361,6 @@
   <button class="assistant-fab no-print" id="assistantBtn">✦ Ask ATLAS AI</button>
   <div class="toast-host" id="toasts"></div>
   <div class="modal-backdrop" id="modal"><div class="modal" id="modalBody"></div></div>
-
-  <div class="auth-gate" id="authGate">
-    <div class="card auth-card">
-      <h2>Sign in to ATLAS</h2>
-      <div class="hint">The school workspace is shared, so schedules, teachers and bell settings are only available to signed-in accounts.</div>
-
-      <form class="auth-form" id="signInForm" autocomplete="on">
-        <label class="auth-label" for="signInEmail">Email</label>
-        <input class="input" id="signInEmail" name="email" type="email" autocomplete="username" required>
-        <label class="auth-label" for="signInPassword">Password</label>
-        <input class="input" id="signInPassword" name="password" type="password" autocomplete="current-password" required>
-        <div class="auth-error" id="signInError" role="alert"></div>
-        <button class="btn btn-primary" type="submit">Sign in</button>
-      </form>
-
-      <form class="auth-form" id="signUpForm" autocomplete="on" style="display:none">
-        <label class="auth-label" for="signUpName">Full name</label>
-        <input class="input" id="signUpName" name="name" type="text" autocomplete="name" required>
-        <label class="auth-label" for="signUpEmail">Email</label>
-        <input class="input" id="signUpEmail" name="email" type="email" autocomplete="username" required>
-        <label class="auth-label" for="signUpPassword">Password</label>
-        <input class="input" id="signUpPassword" name="password" type="password" autocomplete="new-password" minlength="8" required>
-        <label class="auth-label" for="signUpSetupCode">Setup code</label>
-        <input class="input" id="signUpSetupCode" name="setupCode" type="text" placeholder="required for first admin">
-        <div class="auth-error" id="signUpError" role="alert"></div>
-        <button class="btn btn-primary" type="submit">Create account</button>
-      </form>
-
-      <div class="auth-switch" id="authSwitch">
-        <button class="auth-link" id="toSignUp" type="button">Create an account</button>
-        <button class="auth-link" id="toSignIn" type="button" style="display:none">I already have an account</button>
-      </div>
-
-      <div class="auth-sso">
-        <span>or</span>
-        <a class="btn btn-ghost" id="signInLink" href="/auth/freebuff/signin?returnTo=/">Continue with SSO (Freebuff)</a>
-      </div>
-
-      <div class="tiny muted" id="authNote" style="margin-top:14px">Use your school email. The first account to sign up administers the workspace; everyone else joins as a teacher.</div>
-    </div>
-  </div>
 
   <script src="atlas-config.js"></script>
   <script src="atlas-standalone.js"></script>
@@ -1370,58 +1325,6 @@
       }
     }
 
-    function showAuthPanel(which) {
-      const signIn = document.getElementById("signInForm");
-      const signUp = document.getElementById("signUpForm");
-      const toSignUp = document.getElementById("toSignUp");
-      const toSignIn = document.getElementById("toSignIn");
-      if (signIn) signIn.style.display = which === "signup" ? "none" : "";
-      if (signUp) signUp.style.display = which === "signup" ? "" : "none";
-      if (toSignUp) toSignUp.style.display = which === "signup" ? "none" : "";
-      if (toSignIn) toSignIn.style.display = which === "signup" ? "" : "none";
-      const note = document.getElementById("authNote");
-      if (note && window.ATLAS_API_MODE !== "remote") {
-        note.textContent = which === "signup"
-          ? "Use your school email and a password of 8 characters or more. The first account administers the workspace."
-          : "Sign in with the email and password you used to create your ATLAS account.";
-      }
-      const first = which === "signup" ? document.getElementById("signUpName") : document.getElementById("signInEmail");
-      if (first) first.focus();
-    }
-
-    function enterApp() {
-      const gate = document.getElementById("authGate");
-      if (gate) gate.style.display = "none";
-      const shell = document.querySelector(".shell");
-      if (shell) shell.style.display = "";
-      const fab = document.getElementById("assistantBtn");
-      if (fab) fab.style.display = "";
-      applyIdentity();
-      loadData(true);
-    }
-
-    async function submitAccount(path, payload, errorId) {
-      const errorEl = document.getElementById(errorId);
-      if (errorEl) errorEl.textContent = "";
-      try {
-        const response = await fetch(API_BASE + path, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || "Could not sign in");
-        state.me = { signedIn: true, authEnabled: true, provider: data.provider || "account", role: data.role, user: data.user };
-        state.authRequired = false;
-        enterApp();
-        toast(path.indexOf("signup") !== -1 ? "Account created — welcome to ATLAS" : "Signed in");
-        return true;
-      } catch (error) {
-        if (errorEl) errorEl.textContent = error.message;
-        return false;
-      }
-    }
-
     async function signOutNow() {
       const provider = (state.me && state.me.provider) || null;
       try { await fetch(API_BASE + "/auth/signout", { method: "POST" }); } catch (error) { /* ignore */ }
@@ -1435,8 +1338,6 @@
       // No sign-in required - show the app shell immediately as guest admin
       state.me = { signedIn: true, authEnabled: true, provider: "guest", role: "admin", user: { name: "Super Admin", email: null } };
       state.authRequired = false;
-      const gate = document.getElementById("authGate");
-      if (gate) gate.style.display = "none";
       return true;
     }
 
@@ -2377,25 +2278,7 @@
 
     document.querySelectorAll(".top-chips [data-go]").forEach(btn => btn.addEventListener("click", () => { state.view = btn.dataset.go; render(); }));
     document.getElementById("tourBtn").addEventListener("click", openTour);
-    document.getElementById("toSignUp").addEventListener("click", () => showAuthPanel("signup"));
-    document.getElementById("toSignIn").addEventListener("click", () => showAuthPanel("signin"));
     document.getElementById("signOutBtn").addEventListener("click", signOutNow);
-    document.getElementById("signInForm").addEventListener("submit", event => {
-      event.preventDefault();
-      submitAccount("/auth/signin", {
-        email: document.getElementById("signInEmail").value.trim(),
-        password: document.getElementById("signInPassword").value
-      }, "signInError");
-    });
-    document.getElementById("signUpForm").addEventListener("submit", event => {
-      event.preventDefault();
-      submitAccount("/auth/signup", {
-        name: document.getElementById("signUpName").value.trim(),
-        email: document.getElementById("signUpEmail").value.trim(),
-        password: document.getElementById("signUpPassword").value,
-        setupCode: document.getElementById("signUpSetupCode").value.trim()
-      }, "signUpError");
-    });
     document.getElementById("assistantBtn").addEventListener("click", openAssistant);
     document.getElementById("modal").addEventListener("keydown", event => { if (event.key === "Escape") closeModal(); });
 
