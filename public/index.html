@@ -450,6 +450,7 @@
       imported: { snapshot: null, fileName: "", counts: null, error: "", importing: false },
       dataset: null,
       history: [],
+      archives: [],
       members: [],
       myLoad: null,
       me: null,
@@ -555,7 +556,7 @@
         api("/health"), api("/subjects"), api("/teachers"), api("/sections"),
         api("/learning-areas"), api("/summary"), api("/config"), api("/policies/status"), api("/bell-schedule"),
         api("/assignments"), api("/admin/grade-start-times"), api("/admin/dataset"), api("/admin/settings"),
-        api("/admin/history"), api("/my-load"), api("/admin/members")
+        api("/admin/history"), api("/my-load"), api("/admin/members"), api("/admin/archive")
       ]);
       const value = index => results[index].status === "fulfilled" ? results[index].value : null;
 
@@ -575,6 +576,7 @@
       state.history = (value(13) && value(13).entries) || [];
       state.myLoad = value(14) || null;
       state.members = (value(15) && value(15).members) || [];
+      state.archives = (value(16) && value(16).archives) || [];
       state.health = health;
 
       const online = Boolean(health);
@@ -1230,7 +1232,47 @@
         '<button class="btn btn-ghost btn-small" data-action="back-admin">Back to Admin Settings</button></div>' +
         '<div class="inline" style="margin-top:4px"><button class="btn btn-ghost" data-action="download-backup">Download Backup</button></div></div>' +
         renderImportCard() +
+        renderArchiveCard() +
         renderHistoryCard();
+    }
+
+    function renderArchiveCard() {
+      const archives = state.archives || [];
+      return '<div class="card" style="margin-top:12px"><div class="card-head"><div><h2>School-year archive</h2><div class="hint">Keep a copy of this workspace under its school year, then start the next year with the same school settings and no records.</div></div><span class="chip neutral">' + archives.length + '</span></div>' +
+        '<div class="inline" style="margin-top:6px"><input class="input" id="archiveLabel" placeholder="2026–2027" style="flex:1"><button class="btn btn-primary btn-small" data-action="archive-workspace">Archive &amp; start fresh</button></div>' +
+        (archives.length
+          ? '<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>School year</th><th>Saved</th><th>Records</th><th></th></tr></thead><tbody>' +
+            archives.map(item => '<tr><td><strong>' + esc(item.label || "Untitled") + '</strong></td><td class="tiny muted">' + esc(item.createdAt ? new Date(item.createdAt).toLocaleString() : "") + '</td><td class="tiny muted">' + esc(item.summary || "") + '</td><td><button class="btn btn-ghost btn-small" data-action="restore-archive" data-id="' + esc(String(item.id)) + '">Restore</button></td></tr>').join("") +
+            '</tbody></table></div>'
+          : '<div class="tiny muted" style="margin-top:8px">No archived school years yet.</div>') +
+        '</div>';
+    }
+
+    async function archiveWorkspace() {
+      const input = document.getElementById("archiveLabel");
+      const label = input && input.value ? input.value.trim() : "";
+      if (!label) { toast("Type the school year for this archive", "warn"); return; }
+      if (!confirm("Archive this workspace as " + label + " and start an empty one?")) return;
+      try {
+        await post("/admin/archive", { label: label });
+        state.generated = null;
+        await loadData(true);
+        toast("Archived " + label + " — the workspace is ready for the next school year");
+      } catch (error) {
+        toast("Archive failed: " + error.message, "error");
+      }
+    }
+
+    async function restoreArchive(id) {
+      if (!confirm("Replace the current workspace with this archived school year?")) return;
+      try {
+        await post("/admin/archive/" + encodeURIComponent(id) + "/restore", {});
+        state.generated = null;
+        await loadData(true);
+        toast("Archived school year restored");
+      } catch (error) {
+        toast("Restore failed: " + error.message, "error");
+      }
     }
 
     function renderMyLoad() {
@@ -1652,6 +1694,8 @@
           "reset-tour": resetTour,
           "download-backup": downloadBackup,
           "restore-history": () => restoreHistoryVersion(btn.dataset.id),
+          "archive-workspace": archiveWorkspace,
+          "restore-archive": () => restoreArchive(btn.dataset.id),
           "csv-faculty": () => exportFaculty(),
           "csv-sections": () => exportSections(),
           "csv-subjects": () => exportSubjects(),
@@ -2256,6 +2300,12 @@
       applyIdentity();
       loadData(true);
     });
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("sw.js").catch(() => { /* offline shell is optional */ });
+      });
+    }
     try {
       if (!localStorage.getItem("atlas-tour-seen")) {
         localStorage.setItem("atlas-tour-seen", "1");

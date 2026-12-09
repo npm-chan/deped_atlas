@@ -1220,6 +1220,96 @@ const app = {
         })
       }
 
+      // GET /api/admin/archive - Saved school-year copies
+      if (path === '/api/admin/archive' && method === 'GET') {
+        if (!env || !env.DB) {
+          return new Response(JSON.stringify({ success: true, archives: [] }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+        try {
+          await ensureArchiveTable(env)
+          const rows = await env.DB.prepare('SELECT id, label, summary, created_at FROM workspace_archive ORDER BY id DESC LIMIT 20').all()
+          const archives = (rows && rows.results ? rows.results : []).map(row => ({
+            id: row.id,
+            label: row.label,
+            summary: row.summary,
+            createdAt: row.created_at
+          }))
+          return new Response(JSON.stringify({ success: true, archives }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ success: true, archives: [], error: error.message }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // POST /api/admin/archive - Copy this workspace aside, then start empty
+      if (path === '/api/admin/archive' && method === 'POST') {
+        if (!env || !env.DB) {
+          return new Response(JSON.stringify({ error: 'Archiving needs the shared workspace' }), {
+            status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+        try {
+          const body = await request.json().catch(() => ({}))
+          const label = storeText(body && body.label) || storeText(dataStore.meta.schoolYear) || 'School year'
+          await ensureArchiveTable(env)
+          const counts = dataStore.counts()
+          const summary = counts.subjects + ' subjects · ' + counts.teachers + ' teachers · ' + counts.sections + ' sections'
+          await env.DB.prepare(
+            'INSERT INTO workspace_archive (label, summary, created_at, snapshot) VALUES (?, ?, ?, ?)'
+          ).bind(label, summary, new Date().toISOString(), JSON.stringify(workspaceSnapshot())).run()
+
+          // Start the next school year with the same admin settings but no records.
+          dataStore.subjects = []
+          dataStore.teachers = []
+          dataStore.sections = []
+          dataStore.learningAreas = []
+          dataStore.assignments = []
+          dataStore.hgpSchedules = []
+          dataStore.meta = { importedAt: null, fileName: null, schoolYear: null, term: null, source: null }
+          if (await persistAfterChange()) return persistConflictResponse()
+          return new Response(JSON.stringify({ success: true, archived: { label, summary }, database: dataStore.getMeta() }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
+      // POST /api/admin/archive/:id/restore - Bring an archived year back
+      if (path.match(/^\/api\/admin\/archive\/[^/]+\/restore$/) && method === 'POST') {
+        if (!env || !env.DB) {
+          return new Response(JSON.stringify({ error: 'Archiving needs the shared workspace' }), {
+            status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+        try {
+          await ensureArchiveTable(env)
+          const id = Number(path.split('/')[4])
+          const row = await env.DB.prepare('SELECT snapshot FROM workspace_archive WHERE id = ?').bind(id).first()
+          if (!row || !row.snapshot) {
+            return new Response(JSON.stringify({ error: 'That archive is no longer available' }), {
+              status: 404, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
+          applyWorkspaceSnapshot(JSON.parse(row.snapshot))
+          if (await persistAfterChange()) return persistConflictResponse()
+          return new Response(JSON.stringify({ success: true, database: dataStore.getMeta() }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
       // GET /api/admin/members - Accounts that signed in, with roles
       if (path === '/api/admin/members' && method === 'GET') {
         if (currentRole !== 'admin') {
@@ -2404,6 +2494,12 @@ async function authUser(request) {
     console.error('Auth lookup failed:', error.message)
     return null
   }
+}
+
+async function ensureArchiveTable(env) {
+  await env.DB.prepare(
+    'CREATE TABLE IF NOT EXISTS workspace_archive (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT, summary TEXT, created_at TEXT NOT NULL, snapshot TEXT NOT NULL)'
+  ).run()
 }
 
 async function ensureMembersTable(env) {
