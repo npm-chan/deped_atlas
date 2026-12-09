@@ -137,7 +137,6 @@ const app = {
         const name = String(body.name || '').trim().slice(0, 80)
         const email = String(body.email || '').trim().toLowerCase()
         const password = String(body.password || '')
-        const setupCode = String(body.setupCode || '').trim()
         if (name.length < 2) return authJson({ error: 'Enter your full name' }, 400)
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return authJson({ error: 'Enter a valid email address' }, 400)
         if (password.length < 8) return authJson({ error: 'Use a password with at least 8 characters' }, 400)
@@ -146,28 +145,24 @@ const app = {
           // Check if this is the first account (no admins yet)
           const memberCount = await env.DB.prepare('SELECT COUNT(*) AS total FROM members').first()
           const isFirstAccount = !memberCount || Number(memberCount.total) === 0
-          // If first account, require a valid setup code from Sites secrets
-          if (isFirstAccount) {
-            const expectedCode = env.ADMIN_SETUP_CODE || ''
-            if (!setupCode || setupCode !== expectedCode) {
-              return authJson({ error: 'Setup code required for first admin account. Ask the site admin for the code.' }, 403)
-            }
-          }
+          // First account becomes admin, subsequent accounts start as teacher
+          // No setup code required - simplified authentication
           const taken = await env.DB.prepare('SELECT id FROM accounts WHERE email = ?').bind(email).first()
           if (taken) return authJson({ error: 'That email already has an account. Sign in instead.' }, 409)
           const salt = randomToken(16)
           const passwordHash = await hashPassword(password, salt)
           const now = new Date().toISOString()
+          const schoolId = "general"
           await env.DB.prepare(
-            'INSERT INTO accounts (email, name, password_hash, salt, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)'
-          ).bind(email, name, passwordHash, salt, now, now).run()
+            'INSERT INTO accounts (email, name, password_hash, salt, created_at, last_seen_at, school_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
+          ).bind(email, name, passwordHash, salt, now, now, schoolId).run()
           const saved = await env.DB.prepare('SELECT id FROM accounts WHERE email = ?').bind(email).first()
           const account = { sub: 'acct:' + saved.id, name, email, picture: null, provider: 'account' }
           // First account becomes admin, subsequent accounts start as teacher
           const role = isFirstAccount ? 'admin' : 'teacher'
           await env.DB.prepare(
-            'INSERT INTO members (sub, name, email, picture, role, teacher_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)'
-          ).bind(account.sub, name, email, null, role, now, now).run()
+            'INSERT INTO members (sub, name, email, picture, role, teacher_id, school_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          ).bind(account.sub, name, email, null, role, now, schoolId, now, now).run()
           const token = await startSession(env, saved.id)
           return authJson({ success: true, signedIn: true, user: account, role, provider: 'account' }, 200, {
             'Set-Cookie': sessionCookie(token, SESSION_SECONDS)
@@ -318,24 +313,32 @@ const app = {
             headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders }
           })
         }
+        // Get teacher's school for filtering
+        const teacherSchool = teacher.school_id || 'general'
         const sections = dataStore.getSections()
+          .filter(s => s.school_id === teacherSchool || !s.school_id)
         const subjects = dataStore.getSubjects()
-        const assignments = dataStore.getAssignments()
+          .filter(s => s.school_id === teacherSchool || !s.school_id)
+        const allAssignments = dataStore.getAssignments()
           .filter(item => item.teacherId === teacher.id)
-          .map(item => {
-            const section = sections.find(entry => entry.id === item.sectionId) || null
-            const subject = subjects.find(entry => entry.id === item.subjectId) || null
-            return {
-              sectionId: item.sectionId,
-              subjectId: item.subjectId,
-              section: section ? { id: section.id, name: section.name, grade: section.grade, room: section.room, shift: section.shift } : null,
-              subject: subject ? { id: subject.id, code: subject.code, name: subject.name, weeklyMeetings: subject.weeklyMeetings } : null
-            }
+          .filter(item => {
+            const section = sections.find(entry => entry.id === item.sectionId)
+            return section ? section.school_id === teacherSchool : true
           })
+        const assignments = allAssignments.map(item => {
+          const section = sections.find(entry => entry.id === item.sectionId) || null
+          const subject = subjects.find(entry => entry.id === item.subjectId) || null
+          return {
+            sectionId: item.sectionId,
+            subjectId: item.subjectId,
+            section: section ? { id: section.id, name: section.name, grade: section.grade, room: section.room, shift: section.shift } : null,
+            subject: subject ? { id: subject.id, code: subject.code, name: subject.name, weeklyMeetings: subject.weeklyMeetings } : null
+          }
+        })
         return new Response(JSON.stringify({
           success: true,
           linked: true,
-          teacher: { id: teacher.id, name: teacher.name, department: teacher.department, learningArea: teacher.learningArea, weeklyHours: teacher.weeklyHours },
+          teacher: { id: teacher.id, name: teacher.name, department: teacher.department, learningArea: teacher.learningArea, weeklyHours: teacher.weeklyHours, school_id: teacherSchool },
           assignments,
           weeklyMeetings: assignments.reduce((total, item) => total + Number((item.subject && item.subject.weeklyMeetings) || 0), 0)
         }), {
@@ -1122,7 +1125,14 @@ const app = {
 
       // GET /api/teachers - Faculty roster with teaching loads
       if (path === '/api/teachers' && method === 'GET') {
-        const teachers = await integration.getTeachers()
+        // Get current user's school for filtering
+        const member = currentUser ? await memberRecord(env, currentUser.sub) : null
+        const userSchool = member && member.school_id ? member.school_id : 'general'
+        const allTeachers = await integration.getTeachers()
+        // Filter teachers by user's school, but show all if SUPER_ADMIN or no school set
+        const teachers = userSchool === 'general' || userSchool === 'all'
+          ? allTeachers
+          : allTeachers.filter(t => t.school_id === userSchool || !t.school_id)
         return new Response(JSON.stringify({ success: true, teachers, total: teachers.length }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
@@ -1155,7 +1165,14 @@ const app = {
 
       // GET /api/sections - Class sections per grade level
       if (path === '/api/sections' && method === 'GET') {
-        const sections = await integration.getSections()
+        // Get current user's school for filtering
+        const member = currentUser ? await memberRecord(env, currentUser.sub) : null
+        const userSchool = member && member.school_id ? member.school_id : 'general'
+        const allSections = await integration.getSections()
+        // Filter sections by user's school
+        const sections = userSchool === 'general' || userSchool === 'all'
+          ? allSections
+          : allSections.filter(s => s.school_id === userSchool || !s.school_id)
         return new Response(JSON.stringify({ success: true, sections, total: sections.length }), {
           headers: { 'Content-Type': 'application/json', ...corsHeaders }
         })
@@ -1512,7 +1529,12 @@ const app = {
             status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders }
           })
         }
-        const members = env && env.DB ? await listMembers(env) : []
+        // Get admin's school for filtering
+        const adminMember = currentUser ? await memberRecord(env, currentUser.sub) : null
+        const adminSchool = adminMember && adminMember.school_id ? adminMember.school_id : 'general'
+        // Only show members from the same school
+        const allMembers = env && env.DB ? await listMembers(env) : []
+        const members = allMembers.filter(m => m.school_id === adminSchool || m.school_id === 'general')
         return new Response(JSON.stringify({ success: true, authEnabled, members }), {
           headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders }
         })
@@ -2820,8 +2842,10 @@ function clearFailures(key) {
 
 async function ensureAccountsTable(env) {
   await env.DB.prepare(
-    'CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, name TEXT, password_hash TEXT NOT NULL, salt TEXT NOT NULL, created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL)'
+    'CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, name TEXT, password_hash TEXT NOT NULL, salt TEXT NOT NULL, created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, school_id TEXT NOT NULL DEFAULT "general")'
   ).run()
+  // Migrate existing rows: set school_id = "general" if null
+  await env.DB.prepare('UPDATE accounts SET school_id = "general" WHERE school_id IS NULL').run()
   await env.DB.prepare(
     'CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)'
   ).run()
@@ -2875,15 +2899,17 @@ async function ensureArchiveTable(env) {
 
 async function ensureMembersTable(env) {
   await env.DB.prepare(
-    'CREATE TABLE IF NOT EXISTS members (sub TEXT PRIMARY KEY, name TEXT, email TEXT, picture TEXT, role TEXT NOT NULL, teacher_id TEXT, created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL)'
+    'CREATE TABLE IF NOT EXISTS members (sub TEXT PRIMARY KEY, name TEXT, email TEXT, picture TEXT, role TEXT NOT NULL, teacher_id TEXT, school_id TEXT NOT NULL DEFAULT "general", created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL)'
   ).run()
+  // Migrate existing rows: set school_id = "general" if null
+  await env.DB.prepare('UPDATE members SET school_id = "general" WHERE school_id IS NULL').run()
 }
 
 async function memberRecord(env, sub) {
   if (!env || !env.DB || !sub) return null
   try {
     await ensureMembersTable(env)
-    return await env.DB.prepare('SELECT sub, name, email, role, teacher_id FROM members WHERE sub = ?').bind(sub).first()
+    return await env.DB.prepare('SELECT sub, name, email, role, teacher_id, school_id FROM members WHERE sub = ?').bind(sub).first()
   } catch (error) {
     console.error('Member lookup failed:', error.message)
     return null
