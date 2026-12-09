@@ -1,5 +1,5 @@
 // Builds both artifacts from the single Worker source:
-//   dist/worker.js       - the deployed Worker (bundles @freebuff/auth)
+//   dist/worker.js       - the deployed Worker (no login: every visitor is admin)
 //   public/atlas-api.js  - the browser-only module used when no server answers
 import { build } from "esbuild";
 
@@ -12,6 +12,7 @@ await build({
   platform: "neutral",
   target: "es2022",
   outfile: "dist/worker.js",
+  alias: { "@freebuff/auth": "./scheduler/no-login-auth.js" },
   banner: { js: banner }
 });
 
