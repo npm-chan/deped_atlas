@@ -263,6 +263,15 @@
     .auth-gate .card { max-width: 440px; margin: 72px auto; text-align: center; padding: 28px 24px; }
     .auth-gate h2 { font-size: 18px; margin-bottom: 6px; }
     .auth-gate .btn { margin-top: 16px; display: inline-block; }
+    .auth-card .auth-form { margin-top: 16px; text-align: left; display: grid; gap: 4px; }
+    .auth-label { font-size: 11px; font-weight: 600; color: #5b7186; margin-top: 8px; }
+    .auth-card .input { width: 100%; }
+    .auth-card .btn { margin-top: 12px; width: 100%; }
+    .auth-error { color: #8c2b1f; font-size: 11.5px; min-height: 15px; margin-top: 6px; }
+    .auth-switch { margin-top: 12px; }
+    .auth-link { background: none; border: 0; padding: 0; color: #126e6a; font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline; }
+    .auth-sso { margin-top: 14px; display: grid; gap: 8px; font-size: 11px; color: #5b7186; }
+    .auth-sso .btn { margin-top: 0; }
     .toast { background: #14324a; color: #fff; border-radius: 7px; padding: 9px 13px; font-size: 11.5px; max-width: 340px; box-shadow: 0 10px 26px rgba(8,26,43,.3); }
     .toast.error { background: #8c2b1f; }
     .toast.warn { background: #7a4d00; }
@@ -344,7 +353,7 @@
           <span class="pill">Earliest class starts <strong id="earliestChip">7:00 AM</strong></span>
           <button class="pill pill-btn" id="tourBtn">✦ Guided Tour</button>
           <span class="pill" id="userChip" style="display:none"><span id="userName"></span> · <strong id="userRole"></strong></span>
-          <form id="signOutForm" method="post" action="/auth/freebuff/signout" style="display:none"><button class="pill pill-btn" type="submit">Sign out</button></form>
+          <button class="pill pill-btn" id="signOutBtn" type="button" style="display:none">Sign out</button>
           <span class="pill">Shared workspace</span>
         </div>
       </header>
@@ -358,11 +367,41 @@
   <div class="modal-backdrop" id="modal"><div class="modal" id="modalBody"></div></div>
 
   <div class="auth-gate" id="authGate">
-    <div class="card">
+    <div class="card auth-card">
       <h2>Sign in to ATLAS</h2>
       <div class="hint">The school workspace is shared, so schedules, teachers and bell settings are only available to signed-in accounts.</div>
-      <a class="btn btn-primary" id="signInLink" href="/auth/freebuff/signin?returnTo=/">Sign in with Freebuff</a>
-      <div class="tiny muted" id="authNote" style="margin-top:14px">The first account to sign in administers the workspace; everyone else joins as a teacher.</div>
+
+      <form class="auth-form" id="signInForm" autocomplete="on">
+        <label class="auth-label" for="signInEmail">Email</label>
+        <input class="input" id="signInEmail" name="email" type="email" autocomplete="username" required>
+        <label class="auth-label" for="signInPassword">Password</label>
+        <input class="input" id="signInPassword" name="password" type="password" autocomplete="current-password" required>
+        <div class="auth-error" id="signInError" role="alert"></div>
+        <button class="btn btn-primary" type="submit">Sign in</button>
+      </form>
+
+      <form class="auth-form" id="signUpForm" autocomplete="on" style="display:none">
+        <label class="auth-label" for="signUpName">Full name</label>
+        <input class="input" id="signUpName" name="name" type="text" autocomplete="name" required>
+        <label class="auth-label" for="signUpEmail">Email</label>
+        <input class="input" id="signUpEmail" name="email" type="email" autocomplete="username" required>
+        <label class="auth-label" for="signUpPassword">Password</label>
+        <input class="input" id="signUpPassword" name="password" type="password" autocomplete="new-password" minlength="8" required>
+        <div class="auth-error" id="signUpError" role="alert"></div>
+        <button class="btn btn-primary" type="submit">Create account</button>
+      </form>
+
+      <div class="auth-switch" id="authSwitch">
+        <button class="auth-link" id="toSignUp" type="button">Create an account</button>
+        <button class="auth-link" id="toSignIn" type="button" style="display:none">I already have an account</button>
+      </div>
+
+      <div class="auth-sso">
+        <span>or</span>
+        <a class="btn btn-ghost" id="signInLink" href="/auth/freebuff/signin?returnTo=/">Continue with SSO (Freebuff)</a>
+      </div>
+
+      <div class="tiny muted" id="authNote" style="margin-top:14px">Use your school email. The first account to sign up administers the workspace; everyone else joins as a teacher.</div>
     </div>
   </div>
 
@@ -1329,6 +1368,67 @@
       }
     }
 
+    function showAuthPanel(which) {
+      const signIn = document.getElementById("signInForm");
+      const signUp = document.getElementById("signUpForm");
+      const toSignUp = document.getElementById("toSignUp");
+      const toSignIn = document.getElementById("toSignIn");
+      if (signIn) signIn.style.display = which === "signup" ? "none" : "";
+      if (signUp) signUp.style.display = which === "signup" ? "" : "none";
+      if (toSignUp) toSignUp.style.display = which === "signup" ? "none" : "";
+      if (toSignIn) toSignIn.style.display = which === "signup" ? "" : "none";
+      const note = document.getElementById("authNote");
+      if (note && !window.ATLAS_REMOTE_API) {
+        note.textContent = which === "signup"
+          ? "Use your school email and a password of 8 characters or more. The first account administers the workspace."
+          : "Sign in with the email and password you used to create your ATLAS account.";
+      }
+      const first = which === "signup" ? document.getElementById("signUpName") : document.getElementById("signInEmail");
+      if (first) first.focus();
+    }
+
+    function enterApp() {
+      const gate = document.getElementById("authGate");
+      if (gate) gate.style.display = "none";
+      const shell = document.querySelector(".shell");
+      if (shell) shell.style.display = "";
+      const fab = document.getElementById("assistantBtn");
+      if (fab) fab.style.display = "";
+      applyIdentity();
+      loadData(true);
+    }
+
+    async function submitAccount(path, payload, errorId) {
+      const errorEl = document.getElementById(errorId);
+      if (errorEl) errorEl.textContent = "";
+      try {
+        const response = await fetch(API_BASE + path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "Could not sign in");
+        state.me = { signedIn: true, authEnabled: true, provider: data.provider || "account", role: data.role, user: data.user };
+        state.authRequired = false;
+        enterApp();
+        toast(path.indexOf("signup") !== -1 ? "Account created — welcome to ATLAS" : "Signed in");
+        return true;
+      } catch (error) {
+        if (errorEl) errorEl.textContent = error.message;
+        return false;
+      }
+    }
+
+    async function signOutNow() {
+      const provider = (state.me && state.me.provider) || null;
+      try { await fetch(API_BASE + "/auth/signout", { method: "POST" }); } catch (error) { /* ignore */ }
+      if (provider === "freebuff") {
+        try { await fetch("/auth/freebuff/signout", { method: "POST" }); } catch (error) { /* ignore */ }
+      }
+      location.reload();
+    }
+
     async function initSession() {
       try {
         state.me = await api("/me");
@@ -1345,12 +1445,20 @@
           if (fab) fab.style.display = "none";
           const link = document.getElementById("signInLink");
           const remote = window.ATLAS_API_MODE === "remote" ? String(window.ATLAS_REMOTE_API || "") : "";
-          if (link && remote) {
+          if (remote) {
+            // Cookies belong to the shared ATLAS site, so signing in has to
+            // happen there. The static copy only points the way.
             const origin = remote.replace(/\/api\/?$/, "");
-            link.href = origin + "/auth/freebuff/signin?returnTo=" + encodeURIComponent("/");
+            if (link) link.href = origin + "/auth/freebuff/signin?returnTo=" + encodeURIComponent("/");
+            ["signInForm", "signUpForm", "authSwitch"].forEach(id => {
+              const el = document.getElementById(id);
+              if (el) el.style.display = "none";
+            });
             const note = document.getElementById("authNote");
             if (note) note.textContent = "Signing in opens the shared ATLAS site, where the school workspace lives.";
+            return false;
           }
+          showAuthPanel("signin");
           return false;
         }
         state.me = null;
@@ -1371,6 +1479,8 @@
         if (nameEl) nameEl.textContent = me.user.name || me.user.email || "Signed in";
         if (roleEl) roleEl.textContent = admin ? "Admin" : "Teacher";
         if (form) form.style.display = "";
+        const outBtn = document.getElementById("signOutBtn");
+        if (outBtn) outBtn.style.display = "";
       }
       document.querySelectorAll("[data-admin]").forEach(el => { el.style.display = admin ? "" : "none"; });
       const mine = document.querySelector('[data-view="my-load"]');
@@ -2290,6 +2400,24 @@
 
     document.querySelectorAll(".top-chips [data-go]").forEach(btn => btn.addEventListener("click", () => { state.view = btn.dataset.go; render(); }));
     document.getElementById("tourBtn").addEventListener("click", openTour);
+    document.getElementById("toSignUp").addEventListener("click", () => showAuthPanel("signup"));
+    document.getElementById("toSignIn").addEventListener("click", () => showAuthPanel("signin"));
+    document.getElementById("signOutBtn").addEventListener("click", signOutNow);
+    document.getElementById("signInForm").addEventListener("submit", event => {
+      event.preventDefault();
+      submitAccount("/auth/signin", {
+        email: document.getElementById("signInEmail").value.trim(),
+        password: document.getElementById("signInPassword").value
+      }, "signInError");
+    });
+    document.getElementById("signUpForm").addEventListener("submit", event => {
+      event.preventDefault();
+      submitAccount("/auth/signup", {
+        name: document.getElementById("signUpName").value.trim(),
+        email: document.getElementById("signUpEmail").value.trim(),
+        password: document.getElementById("signUpPassword").value
+      }, "signUpError");
+    });
     document.getElementById("assistantBtn").addEventListener("click", openAssistant);
     document.getElementById("modal").addEventListener("keydown", event => { if (event.key === "Escape") closeModal(); });
 

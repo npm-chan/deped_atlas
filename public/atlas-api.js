@@ -26,20 +26,29 @@ var app = {
     if (method === "OPTIONS") {
       return new Response(null, { headers: corsHeaders });
     }
-    const authEnabled = Boolean(env && env.FREEBUFF_CLIENT_ID);
+    const authEnabled = Boolean(env && (env.FREEBUFF_CLIENT_ID || env.AUTH_ACCOUNTS === "1"));
+    const authRoute = path.startsWith("/api/auth/");
     let currentUser = null;
     let currentRole = "admin";
+    let identitySource = null;
     if (authEnabled && path.startsWith("/api/")) {
-      currentUser = await authUser(request);
-      if (!currentUser) {
+      const accountUser = await accountFromRequest(env, request);
+      if (accountUser) {
+        currentUser = accountUser;
+        identitySource = "account";
+      } else {
+        currentUser = await authUser(request);
+        if (currentUser) identitySource = "freebuff";
+      }
+      if (!currentUser && !authRoute) {
         return new Response(JSON.stringify({ error: "Sign in required", code: "auth" }), {
           status: 401,
           headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store", ...corsHeaders }
         });
       }
-      currentRole = await resolveMemberRole(env, currentUser);
+      if (currentUser) currentRole = await resolveMemberRole(env, currentUser);
       const isWrite = method !== "GET" && method !== "HEAD";
-      if (isWrite && currentRole !== "admin") {
+      if (!authRoute && isWrite && currentRole !== "admin") {
         return new Response(JSON.stringify({
           error: "Only an admin can change the workspace",
           code: "forbidden",
@@ -49,7 +58,7 @@ var app = {
           headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store", ...corsHeaders }
         });
       }
-      if (isWrite && !isSameOriginRequest(request, env.APP_ORIGIN)) {
+      if (!authRoute && isWrite && !isSameOriginRequest(request, env.APP_ORIGIN)) {
         return new Response(JSON.stringify({ error: "Blocked: this change did not come from the ATLAS site", code: "origin" }), {
           status: 403,
           headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store", ...corsHeaders }
@@ -75,11 +84,109 @@ var app = {
       });
       const integration = dataStore;
       const dbStatus = dataStore.isEmpty() ? "empty" : "ready";
+      const authJson = (payload, status, headers) => new Response(JSON.stringify(payload), {
+        status: status || 200,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "private, no-store",
+          ...corsHeaders,
+          ...headers || {}
+        }
+      });
+      if (path === "/api/auth/session" && method === "GET") {
+        return authJson({
+          success: true,
+          authEnabled,
+          signedIn: Boolean(currentUser),
+          provider: identitySource,
+          role: currentUser ? currentRole : null,
+          user: currentUser ? { sub: currentUser.sub, name: currentUser.name || null, email: currentUser.email || null } : null
+        });
+      }
+      if (path === "/api/auth/signup" && method === "POST") {
+        if (!authEnabled || !env || !env.DB) {
+          return authJson({ error: "Accounts are not available on this deployment" }, 400);
+        }
+        const body = await request.json().catch(() => ({}));
+        const name = String(body.name || "").trim().slice(0, 80);
+        const email = String(body.email || "").trim().toLowerCase();
+        const password = String(body.password || "");
+        if (name.length < 2) return authJson({ error: "Enter your full name" }, 400);
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return authJson({ error: "Enter a valid email address" }, 400);
+        if (password.length < 8) return authJson({ error: "Use a password with at least 8 characters" }, 400);
+        try {
+          await ensureAccountsTable(env);
+          const taken = await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind(email).first();
+          if (taken) return authJson({ error: "That email already has an account. Sign in instead." }, 409);
+          const salt = randomToken(16);
+          const passwordHash = await hashPassword(password, salt);
+          const now = (/* @__PURE__ */ new Date()).toISOString();
+          await env.DB.prepare(
+            "INSERT INTO accounts (email, name, password_hash, salt, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)"
+          ).bind(email, name, passwordHash, salt, now, now).run();
+          const saved = await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind(email).first();
+          const account = { sub: "acct:" + saved.id, name, email, picture: null, provider: "account" };
+          const role = await resolveMemberRole(env, account);
+          const token = await startSession(env, saved.id);
+          return authJson({ success: true, signedIn: true, user: account, role, provider: "account" }, 200, {
+            "Set-Cookie": sessionCookie(token, SESSION_SECONDS)
+          });
+        } catch (error) {
+          return authJson({ error: "Could not create the account: " + error.message }, 500);
+        }
+      }
+      if (path === "/api/auth/signin" && method === "POST") {
+        if (!authEnabled || !env || !env.DB) {
+          return authJson({ error: "Accounts are not available on this deployment" }, 400);
+        }
+        const body = await request.json().catch(() => ({}));
+        const email = String(body.email || "").trim().toLowerCase();
+        const password = String(body.password || "");
+        const key = signinKey(request, email);
+        if (recentFailures(key) >= 5) {
+          return authJson({ error: "Too many attempts. Wait a few minutes and try again." }, 429);
+        }
+        try {
+          await ensureAccountsTable(env);
+          const row = await env.DB.prepare(
+            "SELECT id, email, name, password_hash, salt FROM accounts WHERE email = ?"
+          ).bind(email).first();
+          const valid = row ? await verifyPassword(password, row.salt, row.password_hash) : false;
+          if (!valid) {
+            noteFailure(key);
+            return authJson({ error: "Email or password is not correct" }, 401);
+          }
+          clearFailures(key);
+          const now = (/* @__PURE__ */ new Date()).toISOString();
+          await env.DB.prepare("UPDATE accounts SET last_seen_at = ? WHERE id = ?").bind(now, row.id).run();
+          const account = { sub: "acct:" + row.id, name: row.name || null, email: row.email, picture: null, provider: "account" };
+          const role = await resolveMemberRole(env, account);
+          const token = await startSession(env, row.id);
+          return authJson({ success: true, signedIn: true, user: account, role, provider: "account" }, 200, {
+            "Set-Cookie": sessionCookie(token, SESSION_SECONDS)
+          });
+        } catch (error) {
+          return authJson({ error: "Could not sign in: " + error.message }, 500);
+        }
+      }
+      if (path === "/api/auth/signout" && method === "POST") {
+        const token = readCookie(request, SESSION_COOKIE);
+        if (token && env && env.DB) {
+          try {
+            await ensureAccountsTable(env);
+            await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(token)).run();
+          } catch (error) {
+            console.error("Sign out failed:", error.message);
+          }
+        }
+        return authJson({ success: true }, 200, { "Set-Cookie": sessionCookie("", 0) });
+      }
       if (path === "/api/me" && method === "GET") {
         return new Response(JSON.stringify({
           success: true,
           authEnabled,
           signedIn: Boolean(currentUser),
+          provider: identitySource,
           role: currentRole,
           user: currentUser ? {
             sub: currentUser.sub,
@@ -2165,6 +2272,121 @@ async function authUser(request) {
     return await authInstance.getUser(request);
   } catch (error) {
     console.error("Auth lookup failed:", error.message);
+    return null;
+  }
+}
+var SESSION_COOKIE = "atlas_session";
+var SESSION_SECONDS = 60 * 60 * 24 * 30;
+var PBKDF2_ROUNDS = 12e4;
+var signinFailures = /* @__PURE__ */ new Map();
+function readCookie(request, name) {
+  const header = request.headers.get("cookie") || "";
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index === -1) continue;
+    if (part.slice(0, index).trim() === name) return decodeURIComponent(part.slice(index + 1).trim());
+  }
+  return null;
+}
+function sessionCookie(value, maxAge) {
+  return SESSION_COOKIE + "=" + encodeURIComponent(value) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + maxAge;
+}
+function randomToken(bytes) {
+  const buffer = crypto.getRandomValues(new Uint8Array(bytes || 32));
+  let binary = "";
+  for (const byte of buffer) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function sha256(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  let hex = "";
+  for (const byte of new Uint8Array(digest)) hex += byte.toString(16).padStart(2, "0");
+  return hex;
+}
+async function hashPassword(password, salt) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const saltBytes = Uint8Array.from(atob(salt.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: saltBytes, iterations: PBKDF2_ROUNDS, hash: "SHA-256" }, key, 256);
+  let binary = "";
+  for (const byte of new Uint8Array(bits)) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+async function verifyPassword(password, salt, expected) {
+  if (!password || !salt || !expected) return false;
+  const actual = await hashPassword(password, salt);
+  if (actual.length !== expected.length) return false;
+  let difference = 0;
+  for (let index = 0; index < actual.length; index += 1) {
+    difference |= actual.charCodeAt(index) ^ expected.charCodeAt(index);
+  }
+  return difference === 0;
+}
+function signinKey(request, email) {
+  const ip = request.headers.get("cf-connecting-ip") || "local";
+  return ip + "|" + String(email || "").toLowerCase();
+}
+function recentFailures(key) {
+  const entry = signinFailures.get(key);
+  if (!entry) return 0;
+  if (Date.now() - entry.first > 10 * 60 * 1e3) {
+    signinFailures.delete(key);
+    return 0;
+  }
+  return entry.count;
+}
+function noteFailure(key) {
+  const entry = signinFailures.get(key);
+  if (!entry || Date.now() - entry.first > 10 * 60 * 1e3) {
+    signinFailures.set(key, { count: 1, first: Date.now() });
+    return;
+  }
+  entry.count += 1;
+}
+function clearFailures(key) {
+  signinFailures.delete(key);
+}
+async function ensureAccountsTable(env) {
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, name TEXT, password_hash TEXT NOT NULL, salt TEXT NOT NULL, created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL)"
+  ).run();
+  await env.DB.prepare(
+    "CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)"
+  ).run();
+}
+async function startSession(env, accountId) {
+  const token = randomToken(32);
+  const now = Date.now();
+  await ensureAccountsTable(env);
+  await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(new Date(now).toISOString()).run();
+  await env.DB.prepare(
+    "INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)"
+  ).bind(await sha256(token), accountId, new Date(now).toISOString(), new Date(now + SESSION_SECONDS * 1e3).toISOString()).run();
+  return token;
+}
+async function accountFromRequest(env, request) {
+  if (!env || !env.DB) return null;
+  const token = readCookie(request, SESSION_COOKIE);
+  if (!token) return null;
+  try {
+    await ensureAccountsTable(env);
+    const tokenHash = await sha256(token);
+    const row = await env.DB.prepare(
+      "SELECT s.account_id, s.expires_at, a.name, a.email FROM sessions s JOIN accounts a ON a.id = s.account_id WHERE s.token_hash = ?"
+    ).bind(tokenHash).first();
+    if (!row) return null;
+    if (row.expires_at && new Date(row.expires_at).getTime() < Date.now()) {
+      await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(tokenHash).run();
+      return null;
+    }
+    return {
+      sub: "acct:" + row.account_id,
+      name: row.name || null,
+      email: row.email || null,
+      picture: null,
+      provider: "account"
+    };
+  } catch (error) {
+    console.error("Session lookup failed:", error.message);
     return null;
   }
 }
