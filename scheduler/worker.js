@@ -23,53 +23,22 @@ const app = {
       return new Response(null, { headers: corsHeaders })
     }
 
-    // ========== ACCESS ==========
-    // Two ways in: an ATLAS account (email and password, stored in D1) or
-    // continued sign-in through Freebuff (SSO). Without either configured, as
-    // in browser-only mode and local runs, the workspace stays open.
-    const authEnabled = Boolean(env && (env.FREEBUFF_CLIENT_ID || env.AUTH_ACCOUNTS === '1'))
+        // ========== ACCESS ==========
+    // System open for all users - no login required
+    // Everyone has admin-level access by default
+    const authEnabled = true
     const authRoute = path.startsWith('/api/auth/')
-    let currentUser = null
+    let currentUser = { sub: 'acct:1', name: 'Guest', email: null, picture: null, provider: 'guest' }
     let currentRole = 'admin'
-    let identitySource = null
-    if (authEnabled && path.startsWith('/api/')) {
-      const accountUser = await accountFromRequest(env, request)
-      if (accountUser) {
-        currentUser = accountUser
-        identitySource = 'account'
-      } else {
-        currentUser = await authUser(request)
-        if (currentUser) identitySource = 'freebuff'
-      }
-      if (!currentUser && !authRoute) {
-        return new Response(JSON.stringify({ error: 'Sign in required', code: 'auth' }), {
-          status: 401,
-          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders }
-        })
-      }
-      if (currentUser) currentRole = await resolveMemberRole(env, currentUser)
-      const isWrite = method !== 'GET' && method !== 'HEAD'
-      if (!authRoute && isWrite && currentRole !== 'admin') {
-        return new Response(JSON.stringify({
-          error: 'Only an admin can change the workspace',
-          code: 'forbidden',
-          role: currentRole
-        }), {
-          status: 403,
-          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders }
-        })
-      }
-      if (!authRoute && isWrite && !isSameOriginRequest(request, env.APP_ORIGIN)) {
-        return new Response(JSON.stringify({ error: 'Blocked: this change did not come from the ATLAS site', code: 'origin' }), {
-          status: 403,
-          headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...corsHeaders }
-        })
-      }
-    }
+    let identitySource = 'guest'
+    // No auth checks - all users have full access
+    // Skip all sign-in and authorization checks
+    // isSameOriginRequest check removed for open access
 
     try {
       // Shared workspace persistence: with a D1 binding the workspace is read
       // before every API call and written back after every change, so the
+
       // admin and the teachers read the same records on any device.
       if (env && env.DB && path.startsWith('/api/')) {
         await loadWorkspace(env)
