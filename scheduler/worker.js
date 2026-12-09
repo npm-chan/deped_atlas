@@ -2672,7 +2672,7 @@ async function authUser(request) {
 
 const SESSION_COOKIE = 'atlas_session'
 const SESSION_SECONDS = 60 * 60 * 24 * 30
-const PBKDF2_ROUNDS = 120000
+const PBKDF2_ROUNDS = 40000
 const signinFailures = new Map()
 
 function readCookie(request, name) {

@@ -2330,7 +2330,7 @@ async function authUser(request) {
 }
 var SESSION_COOKIE = "atlas_session";
 var SESSION_SECONDS = 60 * 60 * 24 * 30;
-var PBKDF2_ROUNDS = 12e4;
+var PBKDF2_ROUNDS = 4e4;
 var signinFailures = /* @__PURE__ */ new Map();
 function readCookie(request, name) {
   const header = request.headers.get("cookie") || "";
