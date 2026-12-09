@@ -1548,6 +1548,51 @@ const app = {
         }
       }
 
+      // POST /api/admin/reset-password - Admin resets a teacher's password
+      if (path === '/api/admin/reset-password' && method === 'POST') {
+        if (currentRole !== 'admin') {
+          return new Response(JSON.stringify({ error: 'Only an admin can reset passwords' }), {
+            status: 403, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+        const body = await request.json().catch(() => ({}))
+        const teacherSub = String(body.teacherSub || '').trim()
+        const newPassword = String(body.newPassword || '')
+        if (!teacherSub) return new Response(JSON.stringify({ error: ' teacherSub is required' }), {
+          status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+        if (newPassword.length < 8) return new Response(JSON.stringify({ error: 'Password must be at least 8 characters' }), {
+          status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+        })
+        try {
+          await ensureAccountsTable(env)
+          // Extract account ID from member sub (format: acct:ID)
+          const accountIdMatch = teacherSub.match(/^acct:(\d+)$/)
+          if (!accountIdMatch) return new Response(JSON.stringify({ error: 'Invalid teacher sub format' }), {
+            status: 400, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+          const accountId = Number(accountIdMatch[1])
+          // Find the account by ID
+          const accountRow = await env.DB.prepare('SELECT id, email, name, password_hash, salt FROM accounts WHERE id = ?').bind(accountId).first()
+          if (!accountRow) return new Response(JSON.stringify({ error: 'Account not found' }), {
+            status: 404, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+          // Generate new salt and hash
+          const salt = randomToken(16)
+          const passwordHash = await hashPassword(newPassword, salt)
+          const now = new Date().toISOString()
+          await env.DB.prepare('UPDATE accounts SET password_hash = ?, salt = ?, last_seen_at = ? WHERE id = ?')
+            .bind(passwordHash, salt, now, accountId).run()
+          return new Response(JSON.stringify({ success: true, message: 'Password reset successfully for teacher' }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: 'Could not reset password: ' + error.message }), {
+            status: 500, headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
       // GET /api/admin/history - Recently saved versions of the workspace
       if (path === '/api/admin/history' && method === 'GET') {
         if (!env || !env.DB) {
