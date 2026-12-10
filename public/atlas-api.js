@@ -1,13 +1,5 @@
 // Generated from scheduler/worker.js by `npm run build:static`. Do not edit by hand.
 
-// scripts/auth-stub.js
-function createFreebuffAuth() {
-  return {
-    wrap: (handler) => handler,
-    getUser: async () => null
-  };
-}
-
 // scheduler/worker.js
 var app = {
   async fetch(request, env) {
@@ -23,11 +15,8 @@ var app = {
     if (method === "OPTIONS") {
       return new Response(null, { headers: corsHeaders });
     }
-    const authEnabled = true;
-    const authRoute = path.startsWith("/api/auth/");
-    let currentUser = { sub: "acct:1", name: "Guest", email: null, picture: null, provider: "guest" };
-    let currentRole = "admin";
-    let identitySource = "guest";
+    const currentUser = { sub: "acct:1", name: "Guest", email: null, picture: null, provider: "guest" };
+    const currentRole = "admin";
     try {
       if (env && env.DB && path.startsWith("/api/")) {
         await loadWorkspace(env);
@@ -52,201 +41,23 @@ var app = {
       });
       const integration = dataStore;
       const dbStatus = dataStore.isEmpty() ? "empty" : "ready";
-      const authJson = (payload, status, headers) => new Response(JSON.stringify(payload), {
-        status: status || 200,
-        headers: {
-          "Content-Type": "application/json",
-          "Cache-Control": "private, no-store",
-          ...corsHeaders,
-          ...headers || {}
-        }
-      });
-      if (path === "/api/auth/session" && method === "GET") {
-        return authJson({
-          success: true,
-          authEnabled,
-          signedIn: Boolean(currentUser),
-          provider: identitySource,
-          role: currentUser ? currentRole : null,
-          user: currentUser ? { sub: currentUser.sub, name: currentUser.name || null, email: currentUser.email || null } : null
-        });
-      }
-      if (path === "/api/auth/signup" && method === "POST") {
-        if (!authEnabled || !env || !env.DB) {
-          return authJson({ error: "Accounts are not available on this deployment" }, 400);
-        }
-        const body = await request.json().catch(() => ({}));
-        const name = String(body.name || "").trim().slice(0, 80);
-        const email = String(body.email || "").trim().toLowerCase();
-        const password = String(body.password || "");
-        if (name.length < 2) return authJson({ error: "Enter your full name" }, 400);
-        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return authJson({ error: "Enter a valid email address" }, 400);
-        if (password.length < 8) return authJson({ error: "Use a password with at least 8 characters" }, 400);
-        try {
-          await ensureAccountsTable(env);
-          const memberCount = await env.DB.prepare("SELECT COUNT(*) AS total FROM members").first();
-          const isFirstAccount = !memberCount || Number(memberCount.total) === 0;
-          const taken = await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind(email).first();
-          if (taken) return authJson({ error: "That email already has an account. Sign in instead." }, 409);
-          const salt = randomToken(16);
-          const passwordHash = await hashPassword(password, salt);
-          const now = (/* @__PURE__ */ new Date()).toISOString();
-          const schoolId = "general";
-          await env.DB.prepare(
-            "INSERT INTO accounts (email, name, password_hash, salt, created_at, last_seen_at, school_id) VALUES (?, ?, ?, ?, ?, ?, ?)"
-          ).bind(email, name, passwordHash, salt, now, now, schoolId).run();
-          const saved = await env.DB.prepare("SELECT id FROM accounts WHERE email = ?").bind(email).first();
-          const account = { sub: "acct:" + saved.id, name, email, picture: null, provider: "account" };
-          const role = isFirstAccount ? "admin" : "teacher";
-          await env.DB.prepare(
-            "INSERT INTO members (sub, name, email, picture, role, teacher_id, school_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
-          ).bind(account.sub, name, email, null, role, now, schoolId, now, now).run();
-          const token = await startSession(env, saved.id);
-          return authJson({ success: true, signedIn: true, user: account, role, provider: "account" }, 200, {
-            "Set-Cookie": sessionCookie(token, SESSION_SECONDS)
-          });
-        } catch (error) {
-          return authJson({ error: "Could not create the account: " + error.message }, 500);
-        }
-      }
-      if (path === "/api/auth/signin" && method === "POST") {
-        if (!authEnabled || !env || !env.DB) {
-          return authJson({ error: "Accounts are not available on this deployment" }, 400);
-        }
-        const body = await request.json().catch(() => ({}));
-        const email = String(body.email || "").trim().toLowerCase();
-        const password = String(body.password || "");
-        const key = signinKey(request, email);
-        if (recentFailures(key) >= 5) {
-          return authJson({ error: "Too many attempts. Wait a few minutes and try again." }, 429);
-        }
-        try {
-          await ensureAccountsTable(env);
-          const row = await env.DB.prepare(
-            "SELECT id, email, name, password_hash, salt FROM accounts WHERE email = ?"
-          ).bind(email).first();
-          const valid = row ? await verifyPassword(password, row.salt, row.password_hash) : false;
-          if (!valid) {
-            noteFailure(key);
-            return authJson({ error: "Email or password is not correct" }, 401);
-          }
-          clearFailures(key);
-          const now = (/* @__PURE__ */ new Date()).toISOString();
-          await env.DB.prepare("UPDATE accounts SET last_seen_at = ? WHERE id = ?").bind(now, row.id).run();
-          const account = { sub: "acct:" + row.id, name: row.name || null, email: row.email, picture: null, provider: "account" };
-          const role = await resolveMemberRole(env, account);
-          const token = await startSession(env, row.id);
-          return authJson({ success: true, signedIn: true, user: account, role, provider: "account" }, 200, {
-            "Set-Cookie": sessionCookie(token, SESSION_SECONDS)
-          });
-        } catch (error) {
-          return authJson({ error: "Could not sign in: " + error.message }, 500);
-        }
-      }
-      if (path === "/api/auth/signout" && method === "POST") {
-        const token = readCookie(request, SESSION_COOKIE);
-        if (token && env && env.DB) {
-          try {
-            await ensureAccountsTable(env);
-            await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256(token)).run();
-          } catch (error) {
-            console.error("Sign out failed:", error.message);
-          }
-        }
-        return authJson({ success: true }, 200, { "Set-Cookie": sessionCookie("", 0) });
-      }
-      if (path === "/api/me" && method === "GET") {
-        return new Response(JSON.stringify({
-          success: true,
-          authEnabled,
-          signedIn: Boolean(currentUser),
-          provider: identitySource,
-          role: currentRole,
-          user: currentUser ? {
-            sub: currentUser.sub,
-            name: currentUser.name || null,
-            email: currentUser.email || null,
-            picture: currentUser.picture || null
-          } : null
-        }), {
-          headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store", ...corsHeaders }
-        });
-      }
-      if (path.startsWith("/api/recovery/") && method === "GET") {
-        const code = String(request.headers.get("x-recovery-code") || "");
-        if (!code) return authJson({ error: "Missing recovery code" }, 400);
-        try {
-          await ensureAccountsTable(env);
-          await ensureRecoveryTable(env);
-          const row = await env.DB.prepare(
-            "SELECT account_id, used, expires_at FROM recovery_codes WHERE code = ?"
-          ).bind(code).first();
-          if (!row) return authJson({ error: "Invalid recovery code" }, 404);
-          if (row.used) return authJson({ error: "This code has already been used" }, 400);
-          if (new Date(row.expires_at).getTime() < Date.now()) {
-            await env.DB.prepare("DELETE FROM recovery_codes WHERE code = ?").bind(code).run();
-            return authJson({ error: "This code has expired" }, 410);
-          }
-          await env.DB.prepare("UPDATE recovery_codes SET used = ? WHERE code = ?").bind(true, code).run();
-          const account = { sub: "acct:" + row.account_id, name: null, email: null, picture: null, provider: "account" };
-          const role = await resolveMemberRole(env, account);
-          const token = await startSession(env, row.account_id);
-          return authJson({ success: true, signedIn: true, user: account, role, provider: "account", token }, 200, {
-            "Set-Cookie": sessionCookie(token, SESSION_SECONDS)
-          });
-        } catch (error) {
-          return authJson({ error: "Could not validate recovery code: " + error.message }, 500);
-        }
-      }
-      if (path === "/api/recovery/request" && method === "POST") {
-        if (!authEnabled || !env || !env.DB) {
-          return authJson({ error: "Recovery is not available on this deployment" }, 400);
-        }
-        const body = await request.json().catch(() => ({}));
-        const email = String(body.email || "").trim().toLowerCase();
-        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return authJson({ error: "Enter a valid email address" }, 400);
-        try {
-          await ensureAccountsTable(env);
-          await ensureRecoveryTable(env);
-          const accountRow = await env.DB.prepare(
-            "SELECT id, name, email FROM accounts WHERE email = ?"
-          ).bind(email).first();
-          if (!accountRow) return authJson({ error: "No account found with that email" }, 404);
-          const member = await env.DB.prepare("SELECT role FROM members WHERE sub = ?").bind("acct:" + accountRow.id).first();
-          if (!member || member.role !== "admin") return authJson({ error: "That account is not an admin" }, 403);
-          const code = randomToken(8).toUpperCase();
-          const now = (/* @__PURE__ */ new Date()).toISOString();
-          const expires = new Date(Date.now() + 15 * 60 * 1e3).toISOString();
-          await env.DB.prepare(
-            "INSERT OR REPLACE INTO recovery_codes (code, account_id, used, created_at, expires_at) VALUES (?, ?, ?, ?, ?)"
-          ).bind(code, accountRow.id, false, now, expires).run();
-          return authJson({ success: true, code, expiresAt: expires, note: "Code valid for 15 minutes. In production, this would be emailed." });
-        } catch (error) {
-          return authJson({ error: "Could not request recovery: " + error.message }, 500);
-        }
-      }
       if (path === "/api/my-load" && method === "GET") {
-        const member = currentUser ? await memberRecord(env, currentUser.sub) : null;
-        const teacher = findTeacherForMember(dataStore.getTeachers(), member, currentUser);
+        const teacher = dataStore.getTeachers()[0] || null;
         if (!teacher) {
           return new Response(JSON.stringify({
             success: true,
             linked: false,
             teacher: null,
             assignments: [],
-            message: "Your account is not linked to a faculty record yet. Ask the admin to link it in Admin Settings."
+            message: "No faculty records yet. Add a teacher in Teachers & Loads to see a teaching load."
           }), {
             headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store", ...corsHeaders }
           });
         }
-        const teacherSchool = teacher.school_id || "general";
-        const sections = dataStore.getSections().filter((s) => s.school_id === teacherSchool || !s.school_id);
-        const subjects = dataStore.getSubjects().filter((s) => s.school_id === teacherSchool || !s.school_id);
-        const allAssignments = dataStore.getAssignments().filter((item) => item.teacherId === teacher.id).filter((item) => {
-          const section = sections.find((entry) => entry.id === item.sectionId);
-          return section ? section.school_id === teacherSchool : true;
-        });
-        const assignments = allAssignments.map((item) => {
+        const schoolId = teacher.school_id || "general";
+        const sections = dataStore.getSections().filter((s) => s.school_id === schoolId || !s.school_id);
+        const subjects = dataStore.getSubjects().filter((s) => s.school_id === schoolId || !s.school_id);
+        const assignments = dataStore.getAssignments().filter((item) => item.teacherId === teacher.id).map((item) => {
           const section = sections.find((entry) => entry.id === item.sectionId) || null;
           const subject = subjects.find((entry) => entry.id === item.subjectId) || null;
           return {
@@ -259,9 +70,25 @@ var app = {
         return new Response(JSON.stringify({
           success: true,
           linked: true,
-          teacher: { id: teacher.id, name: teacher.name, department: teacher.department, learningArea: teacher.learningArea, weeklyHours: teacher.weeklyHours, school_id: teacherSchool },
+          teacher: { id: teacher.id, name: teacher.name, department: teacher.department, learningArea: teacher.learningArea, weeklyHours: teacher.weeklyHours, school_id: schoolId },
           assignments,
           weeklyMeetings: assignments.reduce((total, item) => total + Number(item.subject && item.subject.weeklyMeetings || 0), 0)
+        }), {
+          headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store", ...corsHeaders }
+        });
+      }
+      if (path === "/api/me" && method === "GET") {
+        return new Response(JSON.stringify({
+          success: true,
+          signedIn: true,
+          provider: currentUser.provider,
+          role: currentRole,
+          user: {
+            sub: currentUser.sub,
+            name: currentUser.name || null,
+            email: currentUser.email || null,
+            picture: currentUser.picture || null
+          }
         }), {
           headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store", ...corsHeaders }
         });
@@ -405,10 +232,37 @@ var app = {
           }
           const gradeSections = sections.filter((section) => Number(section.grade) === gradeLevel);
           const targetSection = requestedSection || gradeSections[0] || null;
-          const subjects = allSubjects.filter(
-            (subject) => Number(subject.gradeLevel) === gradeLevel || Number(subject.hgpGradeLevel) === gradeLevel
-          );
-          if (!subjects.length) {
+          const subjectsByGrade = /* @__PURE__ */ new Map();
+          const isSpecialProgramSection = (program) => program === "RFS" || program === "ESPS/STEP";
+          const isSpecialProgramSubject = (subject) => {
+            if (!subject || subject.isHGP) return false;
+            if ((subject.program || "Regular") === "Special Program") return true;
+            const grade = Number(subject.gradeLevel);
+            const isJHS = subject.schoolLevel === "JHS" || grade >= 7 && grade <= 10;
+            if (!isJHS) return false;
+            return /research|rfs/i.test(String((subject.name || "") + " " + (subject.code || "")));
+          };
+          const subjectAppliesToSection = (subject, program) => {
+            if (isSpecialProgramSection(program)) return true;
+            if (isSpecialProgramSubject(subject)) return false;
+            return true;
+          };
+          const listsFor = (grade, program) => {
+            const key = Number(grade) + "|" + (program || "Regular");
+            if (subjectsByGrade.has(key)) return subjectsByGrade.get(key);
+            const gradeSubjects = allSubjects.filter(
+              (subject) => (Number(subject.gradeLevel) === Number(grade) || Number(subject.hgpGradeLevel) === Number(grade)) && subjectAppliesToSection(subject, program)
+            );
+            const lists = {
+              core: gradeSubjects.filter((subject) => !subject.isFridayOnly && !subject.isHGP),
+              friday: gradeSubjects.filter((subject) => subject.isFridayOnly && !subject.isHGP),
+              hgp: gradeSubjects.filter((subject) => subject.isHGP)
+            };
+            subjectsByGrade.set(key, lists);
+            return lists;
+          };
+          const targetSubjects = listsFor(gradeLevel, targetSection && targetSection.program);
+          if (!targetSubjects.core.length && !targetSubjects.friday.length && !targetSubjects.hgp.length) {
             return new Response(JSON.stringify({ error: "No subjects found for Grade " + gradeLevel }), {
               status: 400,
               headers: { "Content-Type": "application/json", ...corsHeaders }
@@ -419,73 +273,177 @@ var app = {
           const bellSchedule = bellConfig.rows;
           const fridayBell = buildFridayBell(adminSettings, targetSection && targetSection.program);
           const gradeStart = bellConfig.start;
-          const coreSubjects = subjects.filter((subject) => !subject.isFridayOnly && !subject.isHGP);
-          const fridaySubjects = subjects.filter((subject) => subject.isFridayOnly && !subject.isHGP);
-          const hgpSubjects = subjects.filter((subject) => subject.isHGP);
           const assignmentsByKey = new Map(assignments.map((item) => [item.sectionId + "|" + item.subjectId, item.teacherId]));
           const CORE_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday"];
           const FRIDAY_SLOTS = [1, 2, 4, 5];
           const CORE_PERIODS = 7;
+          const FRIDAY_PERIODS = fridayBell.reduce((max, row) => Math.max(max, Number(row.period) || 0), 0) || CORE_PERIODS;
           const teacherTeaches = (teacher, grade) => {
             const grades = (teacher.gradeLevels || []).map(Number);
             return grades.length === 0 || grades.includes(Number(grade));
           };
+          const teacherCoversSection = (teacher, sectionId) => {
+            const ids = (teacher.sectionIds || []).map(String);
+            return ids.length === 0 || ids.includes(String(sectionId));
+          };
+          const subjectTeacherIds = /* @__PURE__ */ new Map();
+          const busy = /* @__PURE__ */ new Set();
+          const sectionSlot = /* @__PURE__ */ new Set();
+          const teacherLoad = /* @__PURE__ */ new Map();
+          const loadOf = (teacher) => teacherLoad.get(teacher.id) || 0;
+          const capacityOf = (teacher) => Math.max(1, Number(teacher.weeklyHours) || 0) || 40;
           const teacherFor = (section, subject, sectionIndex, subjectIndex) => {
             const explicitId = assignmentsByKey.get(section.id + "|" + subject.id);
             const explicit = explicitId ? teachers.find((teacher) => teacher.id === explicitId) : null;
             if (explicit) return explicit;
-            const inGrade = teachers.filter((teacher) => teacherTeaches(teacher, gradeLevel));
+            const cachedId = subjectTeacherIds.get(subject.id);
+            const cached = cachedId ? teachers.find((teacher) => teacher.id === cachedId) : null;
+            if (cached && teacherTeaches(cached, section.grade) && teacherCoversSection(cached, section.id) && loadOf(cached) < capacityOf(cached)) return cached;
+            const inGrade = teachers.filter((teacher) => teacherTeaches(teacher, section.grade) && teacherCoversSection(teacher, section.id));
             const subjectArea = subjectAreaName(subject);
             const byArea = inGrade.filter((teacher) => areaMatches(teacher.learningArea, subjectArea));
-            const areaTeachers = teachers.filter((teacher) => areaMatches(teacher.learningArea, subjectArea));
+            const areaTeachers = teachers.filter((teacher) => teacherCoversSection(teacher, section.id) && areaMatches(teacher.learningArea, subjectArea));
             const pool = byArea.length ? byArea : areaTeachers.length ? areaTeachers : inGrade;
             if (!pool.length) return null;
-            return pool[(sectionIndex + subjectIndex) % pool.length];
+            const open = pool.filter((teacher) => loadOf(teacher) < capacityOf(teacher));
+            const chosen = open.length ? open.slice().sort((a, b) => loadOf(a) - loadOf(b))[0] : pool[(sectionIndex + subjectIndex) % pool.length];
+            subjectTeacherIds.set(subject.id, chosen.id);
+            return chosen;
           };
-          const busy = /* @__PURE__ */ new Set();
-          const sectionSlot = /* @__PURE__ */ new Set();
           const isTeacherFree = (teacher, days2, period) => !teacher || days2.every((day) => !busy.has(teacher.id + "|" + day + "|" + period));
           const isSectionFree = (section, days2, period) => days2.every((day) => !sectionSlot.has(section.id + "|" + day + "|" + period));
           const occupy = (section, teacher, days2, period) => {
             days2.forEach((day) => {
               sectionSlot.add(section.id + "|" + day + "|" + period);
-              if (teacher) busy.add(teacher.id + "|" + day + "|" + period);
+              if (teacher) {
+                busy.add(teacher.id + "|" + day + "|" + period);
+                teacherLoad.set(teacher.id, loadOf(teacher) + 1);
+              }
             });
           };
           const schedules = /* @__PURE__ */ new Map();
-          let unassignedCount = 0;
-          gradeSections.forEach((section, sectionIndex) => {
+          const unplacedByGrade = /* @__PURE__ */ new Map();
+          const unplacedBySection = /* @__PURE__ */ new Map();
+          const unplacedDetails = [];
+          const addUnplaced = (grade, detail) => {
+            unplacedByGrade.set(Number(grade), (unplacedByGrade.get(Number(grade)) || 0) + 1);
+            if (detail && detail.sectionId) unplacedBySection.set(detail.sectionId, (unplacedBySection.get(detail.sectionId) || 0) + 1);
+            if (detail) unplacedDetails.push({ grade: Number(grade), sectionId: detail.sectionId, sectionName: detail.sectionName, subjectCode: detail.subjectCode, subjectName: detail.subjectName, reason: detail.reason, suggestion: detail.suggestion });
+          };
+          const sectionIndexByGrade = /* @__PURE__ */ new Map();
+          const orderedSections = sections.slice().sort(
+            (a, b) => Number(a.grade) - Number(b.grade) || String(a.name).localeCompare(String(b.name))
+          );
+          orderedSections.forEach((section) => {
+            const lists = listsFor(section.grade, section.program);
+            if (!lists.core.length && !lists.friday.length && !lists.hgp.length) return;
+            const coreSubjects = lists.core;
+            const fridaySubjects = lists.friday;
+            const hgpSubjects = lists.hgp;
+            const sectionIndex = sectionIndexByGrade.get(Number(section.grade)) || 0;
+            sectionIndexByGrade.set(Number(section.grade), sectionIndex + 1);
             const days2 = { Monday: [], Tuesday: [], Wednesday: [], Thursday: [], Friday: [] };
             schedules.set(section.id, { section, days: days2 });
+            const splitMode = coreSubjects.length === 8;
+            const fullCount = splitMode ? 6 : coreSubjects.length;
             const subjectTeachers = coreSubjects.map((subject, subjectIndex) => teacherFor(section, subject, sectionIndex, subjectIndex));
-            const corePeriods = staggerAssignment(section, subjectTeachers, sectionIndex, busy, CORE_DAYS, CORE_PERIODS);
+            const fridayOverflow = [];
+            const researchShared = [];
+            const fullPeriods = staggerAssignment(section, subjectTeachers.slice(0, fullCount), sectionIndex, busy, CORE_DAYS, splitMode ? fullCount : CORE_PERIODS);
+            const corePeriods = coreSubjects.map((_, index) => index < fullCount ? fullPeriods[index] || null : null);
             if (!corePeriods.includes(1)) {
-              for (let index = 0; index < coreSubjects.length; index++) {
+              for (let index = 0; index < fullCount; index++) {
                 const oldPeriod = corePeriods[index];
                 if (!oldPeriod || oldPeriod === 1) continue;
                 const alternative = teachers.find(
-                  (teacher) => areaMatches(teacher.learningArea, subjectAreaName(coreSubjects[index])) && !subjectTeachers.some((chosen) => chosen && chosen.id === teacher.id) && CORE_DAYS.every((day) => !busy.has(teacher.id + "|" + day + "|1"))
+                  (teacher) => teacherTeaches(teacher, section.grade) && teacherCoversSection(teacher, section.id) && areaMatches(teacher.learningArea, subjectAreaName(coreSubjects[index])) && !subjectTeachers.some((chosen) => chosen && chosen.id === teacher.id) && CORE_DAYS.every((day) => !busy.has(teacher.id + "|" + day + "|1"))
                 );
                 if (!alternative) continue;
                 const oldTeacher = subjectTeachers[index];
-                if (oldTeacher) CORE_DAYS.forEach((day) => busy.delete(oldTeacher.id + "|" + day + "|" + oldPeriod));
+                if (oldTeacher) CORE_DAYS.forEach((day) => {
+                  busy.delete(oldTeacher.id + "|" + day + "|" + oldPeriod);
+                  teacherLoad.set(oldTeacher.id, Math.max(0, loadOf(oldTeacher) - 1));
+                });
                 subjectTeachers[index] = alternative;
-                CORE_DAYS.forEach((day) => busy.add(alternative.id + "|" + day + "|1"));
+                CORE_DAYS.forEach((day) => {
+                  busy.add(alternative.id + "|" + day + "|1");
+                  teacherLoad.set(alternative.id, loadOf(alternative) + 1);
+                });
                 corePeriods[index] = 1;
                 break;
               }
             }
             coreSubjects.forEach((subject, subjectIndex) => {
-              const teacher = subjectTeachers[subjectIndex];
-              const period = corePeriods[subjectIndex];
+              if (splitMode && subjectIndex >= fullCount) {
+                const isFirstSplit = subjectIndex === fullCount;
+                const coreDays = isFirstSplit ? ["Monday", "Tuesday"] : ["Wednesday", "Thursday"];
+                let teacher2 = subjectTeachers[subjectIndex];
+                const period2 = 7;
+                const areaName = subjectAreaName(subject);
+                if (!(isSectionFree(section, coreDays, period2) && isTeacherFree(teacher2, coreDays, period2))) {
+                  const candidates = teachers.filter((item) => teacherCoversSection(item, section.id) && teacherTeaches(item, section.grade) && isTeacherFree(item, coreDays, period2)).sort((a, b) => (areaMatches(b.learningArea, areaName) ? 1 : 0) - (areaMatches(a.learningArea, areaName) ? 1 : 0) || loadOf(a) - loadOf(b));
+                  if (candidates.length) {
+                    teacher2 = candidates[0];
+                    subjectTeachers[subjectIndex] = teacher2;
+                  }
+                }
+                if (isSectionFree(section, coreDays, period2) && isTeacherFree(teacher2, coreDays, period2)) {
+                  occupy(section, teacher2, coreDays, period2);
+                  coreDays.forEach((day) => days2[day].push({ period: period2, subject, teacher: teacher2 }));
+                } else {
+                  addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "No free period 7 for split subject", suggestion: "Free period 7 or reduce subjects" });
+                }
+                const meetings2 = Number(subject.weeklyMeetings) || 4;
+                const fridayNeeded = Math.max(2, meetings2 - coreDays.length);
+                const picks = [];
+                for (let p = 1; p + 1 <= FRIDAY_PERIODS && picks.length < 2; p++) {
+                  if (isSectionFree(section, ["Friday"], p) && isTeacherFree(teacher2, ["Friday"], p) && isSectionFree(section, ["Friday"], p + 1) && isTeacherFree(teacher2, ["Friday"], p + 1)) {
+                    picks.push(p, p + 1);
+                  }
+                }
+                for (let p = 1; p <= FRIDAY_PERIODS && picks.length < fridayNeeded; p++) {
+                  if (picks.includes(p)) continue;
+                  if (isSectionFree(section, ["Friday"], p) && isTeacherFree(teacher2, ["Friday"], p)) picks.push(p);
+                }
+                picks.sort((a, b) => a - b).forEach((p) => {
+                  occupy(section, teacher2, ["Friday"], p);
+                  days2.Friday.push({ period: p, subject, teacher: teacher2 });
+                });
+                if (picks.length < fridayNeeded) {
+                  addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "Not enough free Friday periods for split subject", suggestion: "Free a Friday period" });
+                }
+                return;
+              }
+              let teacher = subjectTeachers[subjectIndex];
+              let period = corePeriods[subjectIndex];
+              if (isSpecialProgramSection(section.program) && (subjectAreaName(subject) === "Research" || /research/i.test(String(subject.name || "") + " " + String(subject.code || "")))) {
+                researchShared.push({ subject, teacher });
+                return;
+              }
               if (!period) {
-                unassignedCount++;
+                const areaName = subjectAreaName(subject);
+                const takenPeriods = new Set(corePeriods.filter(Boolean));
+                const candidates = teachers.filter((item) => teacherCoversSection(item, section.id) && teacherTeaches(item, section.grade)).sort((a, b) => (areaMatches(b.learningArea, areaName) ? 1 : 0) - (areaMatches(a.learningArea, areaName) ? 1 : 0) || loadOf(a) - loadOf(b));
+                for (const item of candidates) {
+                  for (let candidate = 1; candidate <= CORE_PERIODS; candidate++) {
+                    if (takenPeriods.has(candidate) || !isSectionFree(section, CORE_DAYS, candidate) || !isTeacherFree(item, CORE_DAYS, candidate)) continue;
+                    teacher = item;
+                    period = candidate;
+                    subjectTeachers[subjectIndex] = item;
+                    corePeriods[subjectIndex] = candidate;
+                    break;
+                  }
+                  if (period) break;
+                }
+              }
+              if (!period) {
+                fridayOverflow.push({ subject, teacher });
                 return;
               }
               occupy(section, teacher, CORE_DAYS, period);
               CORE_DAYS.forEach((day) => days2[day].push({ period, subject, teacher }));
               const meetings = Number(subject.weeklyMeetings) || 4;
-              if (meetings >= 5 && isTeacherFree(teacher, ["Friday"], period) && isSectionFree(section, ["Friday"], period)) {
+              if (meetings >= 5 && period <= FRIDAY_PERIODS && isTeacherFree(teacher, ["Friday"], period) && isSectionFree(section, ["Friday"], period)) {
                 occupy(section, teacher, ["Friday"], period);
                 days2.Friday.push({ period, subject, teacher });
               }
@@ -493,7 +451,7 @@ var app = {
             fridaySubjects.forEach((subject, subjectIndex) => {
               const explicitId = assignmentsByKey.get(section.id + "|" + subject.id);
               const explicitTeacher = explicitId ? teachers.find((teacher2) => teacher2.id === explicitId) : null;
-              const areaPool = teachers.filter((teacher2) => areaMatches(teacher2.learningArea, subjectAreaName(subject)));
+              const areaPool = teachers.filter((teacher2) => teacherCoversSection(teacher2, section.id) && areaMatches(teacher2.learningArea, subjectAreaName(subject)));
               const teacher = explicitTeacher || (areaPool.length ? areaPool[(sectionIndex + subjectIndex) % areaPool.length] : teacherFor(section, subject, sectionIndex, subjectIndex));
               const meetings = Math.max(2, Number(subject.weeklyMeetings) || 2);
               const offset = sectionIndex % FRIDAY_SLOTS.length;
@@ -505,20 +463,79 @@ var app = {
                 const fits = second && !picks.includes(first) && !picks.includes(second) && isSectionFree(section, ["Friday"], first) && isSectionFree(section, ["Friday"], second) && isTeacherFree(teacher, ["Friday"], first) && isTeacherFree(teacher, ["Friday"], second);
                 if (fits) picks.push(first, second);
               }
-              for (let period = 1; period <= CORE_PERIODS && picks.length < meetings; period++) {
+              for (let period = 1; period <= FRIDAY_PERIODS && picks.length < meetings; period++) {
                 if (picks.includes(period)) continue;
                 if (isSectionFree(section, ["Friday"], period) && isTeacherFree(teacher, ["Friday"], period)) picks.push(period);
               }
-              if (picks.length < meetings) unassignedCount++;
+              if (picks.length < meetings) addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "Not enough free Friday periods for " + meetings + " meetings", suggestion: "Free a Friday period or reduce weekly meetings" });
               picks.sort((a, b) => a - b).forEach((period) => {
                 occupy(section, teacher, ["Friday"], period);
                 days2.Friday.push({ period, subject, teacher });
               });
             });
+            fridayOverflow.forEach((item) => {
+              const areaName = subjectAreaName(item.subject);
+              let teacher = item.teacher;
+              let period = null;
+              for (let candidate = 1; candidate <= FRIDAY_PERIODS; candidate++) {
+                if (isSectionFree(section, ["Friday"], candidate) && isTeacherFree(teacher, ["Friday"], candidate)) {
+                  period = candidate;
+                  break;
+                }
+              }
+              if (!period) {
+                for (let candidate = 1; candidate <= FRIDAY_PERIODS && !period; candidate++) {
+                  if (!isSectionFree(section, ["Friday"], candidate)) continue;
+                  const candidatePool = teachers.filter((other) => teacherCoversSection(other, section.id) && teacherTeaches(other, section.grade) && isTeacherFree(other, ["Friday"], candidate));
+                  const backup = candidatePool.sort((a, b) => (areaMatches(b.learningArea, areaName) ? 1 : 0) - (areaMatches(a.learningArea, areaName) ? 1 : 0) || loadOf(a) - loadOf(b))[0];
+                  if (backup) {
+                    period = candidate;
+                    teacher = backup;
+                  }
+                }
+              }
+              if (!period) {
+                addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: item.subject.code, subjectName: item.subject.name, reason: "No free Friday period for overflow subject", suggestion: "Assign a backup teacher or free a Friday slot" });
+                return;
+              }
+              occupy(section, teacher, ["Friday"], period);
+              days2.Friday.push({ period, subject: item.subject, teacher });
+            });
+            researchShared.forEach((item) => {
+              const subject = item.subject;
+              const areaName = subjectAreaName(subject);
+              let teacher = item.teacher;
+              let period = null;
+              for (const day of CORE_DAYS) {
+                const found = (days2[day] || []).find((entry) => {
+                  const text = String(entry.subject && entry.subject.name + " " + entry.subject.code || "").toLowerCase();
+                  return /rfs|tle/i.test(text);
+                });
+                if (found) {
+                  period = found.period;
+                  break;
+                }
+              }
+              if (!period) {
+                period = days2.Monday && days2.Monday.length ? days2.Monday[0].period : null;
+              }
+              if (!period) {
+                addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "No paired TLE period for Research", suggestion: "Place the paired TLE subject first" });
+                return;
+              }
+              if (!teacher) {
+                teacher = teacherFor(section, subject, sectionIndex, coreSubjects.length);
+              }
+              CORE_DAYS.forEach((day) => days2[day].push({ period, subject, teacher }));
+              if (teacher) {
+                CORE_DAYS.forEach((day) => busy.add(teacher.id + "|" + day + "|" + period));
+                teacherLoad.set(teacher.id, (teacherLoad.get(teacher.id) || 0) + (Number(subject.weeklyMeetings) || 4));
+              }
+            });
             hgpSubjects.forEach((subject, subjectIndex) => {
               const teacher = teacherFor(section, subject, sectionIndex, coreSubjects.length + subjectIndex);
               let period = null;
-              for (let candidate = 1; candidate <= CORE_PERIODS; candidate++) {
+              for (let candidate = 1; candidate <= FRIDAY_PERIODS; candidate++) {
                 if (isSectionFree(section, ["Friday"], candidate) && isTeacherFree(teacher, ["Friday"], candidate)) {
                   period = candidate;
                   break;
@@ -526,9 +543,9 @@ var app = {
               }
               let assignedTeacher = teacher;
               if (!period) {
-                for (let candidate = 1; candidate <= CORE_PERIODS; candidate++) {
+                for (let candidate = 1; candidate <= FRIDAY_PERIODS; candidate++) {
                   if (!isSectionFree(section, ["Friday"], candidate)) continue;
-                  const backup = teachers.find((item) => isTeacherFree(item, ["Friday"], candidate));
+                  const backup = teachers.find((item) => teacherCoversSection(item, section.id) && isTeacherFree(item, ["Friday"], candidate));
                   if (backup) {
                     period = candidate;
                     assignedTeacher = backup;
@@ -540,7 +557,7 @@ var app = {
                 occupy(section, assignedTeacher, ["Friday"], period);
                 days2.Friday.push({ period, subject, teacher: assignedTeacher });
               } else {
-                unassignedCount++;
+                addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "No free Friday period for HGP", suggestion: "Free a Friday period" });
               }
             });
           });
@@ -560,6 +577,7 @@ var app = {
             day,
             periods: (target && target.days[day] || []).slice().sort((a, b) => a.period - b.period).map(toEntry)
           }));
+          const countUnassigned = (dayList) => dayList.reduce((total, day) => total + day.periods.filter((entry) => entry.subject.unassigned).length, 0);
           const placementCount = days.reduce((total, day) => total + day.periods.length, 0);
           const usedTeachers = /* @__PURE__ */ new Set();
           schedules.forEach((record) => {
@@ -567,6 +585,14 @@ var app = {
               if (entry.teacher) usedTeachers.add(entry.teacher.id);
             }));
           });
+          const counts = {
+            placed: placementCount,
+            subjects: targetSubjects.core.length + targetSubjects.friday.length + targetSubjects.hgp.length,
+            sections: gradeSections.length,
+            teachers: usedTeachers.size,
+            unassigned: countUnassigned(days),
+            unplaced: unplacedByGrade.get(Number(gradeLevel)) || 0
+          };
           return new Response(JSON.stringify({
             success: true,
             schedule: {
@@ -586,23 +612,28 @@ var app = {
               gradeStart,
               openPeriod: 8,
               term: workingTerm,
-              counts: {
-                placed: placementCount,
-                subjects: coreSubjects.length + fridaySubjects.length + hgpSubjects.length,
-                sections: gradeSections.length,
-                teachers: usedTeachers.size,
-                unassigned: days.reduce((total, day) => total + day.periods.filter((entry) => entry.subject.unassigned).length, 0),
-                unplaced: unassignedCount
-              }
+              counts
             },
-            counts: {
-              placed: placementCount,
-              subjects: coreSubjects.length + fridaySubjects.length + hgpSubjects.length,
-              sections: gradeSections.length,
-              teachers: usedTeachers.size,
-              unassigned: days.reduce((total, day) => total + day.periods.filter((entry) => entry.subject.unassigned).length, 0),
-              unplaced: unassignedCount
-            },
+            counts,
+            conflicts: unplacedDetails.filter((item) => Number(item.grade) === Number(gradeLevel)).map((item) => ({ sectionName: item.sectionName, subjectCode: item.subjectCode, subjectName: item.subjectName, reason: item.reason, suggestion: item.suggestion })),
+            sectionSchedules: Array.from(schedules.entries()).map(([id, record]) => {
+              const recordDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].map((day) => ({
+                day,
+                periods: (record.days[day] || []).slice().sort((a, b) => a.period - b.period).map(toEntry)
+              }));
+              return {
+                section: { id: record.section.id, name: record.section.name, grade: record.section.grade, adviserName: record.section.adviserName, room: record.section.room },
+                days: recordDays,
+                counts: {
+                  placed: recordDays.reduce((total, day) => total + day.periods.length, 0),
+                  subjects: targetSubjects.core.length + targetSubjects.friday.length + targetSubjects.hgp.length,
+                  sections: gradeSections.length,
+                  teachers: usedTeachers.size,
+                  unassigned: countUnassigned(recordDays),
+                  unplaced: unplacedBySection.get(id) || 0
+                }
+              };
+            }),
             term: workingTerm,
             policyValidation: { conflicts: [], isValid: true, conflictCount: 0 }
           }), {
@@ -958,8 +989,7 @@ var app = {
         }
       }
       if (path === "/api/teachers" && method === "GET") {
-        const member = currentUser ? await memberRecord(env, currentUser.sub) : null;
-        const userSchool = member && member.school_id ? member.school_id : "general";
+        const userSchool = "general";
         const allTeachers = await integration.getTeachers();
         const teachers = userSchool === "general" || userSchool === "all" ? allTeachers : allTeachers.filter((t) => t.school_id === userSchool || !t.school_id);
         return new Response(JSON.stringify({ success: true, teachers, total: teachers.length }), {
@@ -989,8 +1019,7 @@ var app = {
         });
       }
       if (path === "/api/sections" && method === "GET") {
-        const member = currentUser ? await memberRecord(env, currentUser.sub) : null;
-        const userSchool = member && member.school_id ? member.school_id : "general";
+        const userSchool = "general";
         const allSections = await integration.getSections();
         const sections = userSchool === "general" || userSchool === "all" ? allSections : allSections.filter((s) => s.school_id === userSchool || !s.school_id);
         return new Response(JSON.stringify({ success: true, sections, total: sections.length }), {
@@ -1323,11 +1352,8 @@ var app = {
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
         }
-        const adminMember = currentUser ? await memberRecord(env, currentUser.sub) : null;
-        const adminSchool = adminMember && adminMember.school_id ? adminMember.school_id : "general";
-        const allMembers = env && env.DB ? await listMembers(env) : [];
-        const members = allMembers.filter((m) => m.school_id === adminSchool || m.school_id === "general");
-        return new Response(JSON.stringify({ success: true, authEnabled, members }), {
+        const members2 = env && env.DB ? await listMembers(env) : [];
+        return new Response(JSON.stringify({ success: true, members: members2 }), {
           headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store", ...corsHeaders }
         });
       }
@@ -1358,57 +1384,12 @@ var app = {
               await env.DB.prepare("UPDATE members SET teacher_id = ? WHERE sub = ?").bind(teacherId, sub).run();
             }
           }
-          return new Response(JSON.stringify({ success: true, members: env && env.DB ? await listMembers(env) : [] }), {
+          return new Response(JSON.stringify({ success: true, members }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
         } catch (error) {
           return new Response(JSON.stringify({ error: error.message }), {
             status: 400,
-            headers: { "Content-Type": "application/json", ...corsHeaders }
-          });
-        }
-      }
-      if (path === "/api/admin/reset-password" && method === "POST") {
-        if (currentRole !== "admin") {
-          return new Response(JSON.stringify({ error: "Only an admin can reset passwords" }), {
-            status: 403,
-            headers: { "Content-Type": "application/json", ...corsHeaders }
-          });
-        }
-        const body = await request.json().catch(() => ({}));
-        const teacherSub = String(body.teacherSub || "").trim();
-        const newPassword = String(body.newPassword || "");
-        if (!teacherSub) return new Response(JSON.stringify({ error: " teacherSub is required" }), {
-          status: 400,
-          headers: { "Content-Type": "application/json", ...corsHeaders }
-        });
-        if (newPassword.length < 8) return new Response(JSON.stringify({ error: "Password must be at least 8 characters" }), {
-          status: 400,
-          headers: { "Content-Type": "application/json", ...corsHeaders }
-        });
-        try {
-          await ensureAccountsTable(env);
-          const accountIdMatch = teacherSub.match(/^acct:(\d+)$/);
-          if (!accountIdMatch) return new Response(JSON.stringify({ error: "Invalid teacher sub format" }), {
-            status: 400,
-            headers: { "Content-Type": "application/json", ...corsHeaders }
-          });
-          const accountId = Number(accountIdMatch[1]);
-          const accountRow = await env.DB.prepare("SELECT id, email, name, password_hash, salt FROM accounts WHERE id = ?").bind(accountId).first();
-          if (!accountRow) return new Response(JSON.stringify({ error: "Account not found" }), {
-            status: 404,
-            headers: { "Content-Type": "application/json", ...corsHeaders }
-          });
-          const salt = randomToken(16);
-          const passwordHash = await hashPassword(newPassword, salt);
-          const now = (/* @__PURE__ */ new Date()).toISOString();
-          await env.DB.prepare("UPDATE accounts SET password_hash = ?, salt = ?, last_seen_at = ? WHERE id = ?").bind(passwordHash, salt, now, accountId).run();
-          return new Response(JSON.stringify({ success: true, message: "Password reset successfully for teacher" }), {
-            headers: { "Content-Type": "application/json", ...corsHeaders }
-          });
-        } catch (error) {
-          return new Response(JSON.stringify({ error: "Could not reset password: " + error.message }), {
-            status: 500,
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
         }
@@ -1577,7 +1558,8 @@ function normalizeSubject(raw, index) {
     weeklyMeetings: meetings,
     preferredDays: isFridayOnly && !preferredDays.length ? ["Friday"] : preferredDays,
     isFridayOnly,
-    isHGP
+    isHGP,
+    program: storeText(raw.program || raw.specialProgram || raw.special_program) || "Regular"
   };
 }
 function normalizeTeacher(raw, index) {
@@ -1588,6 +1570,7 @@ function normalizeTeacher(raw, index) {
     raw.specializations || raw.specialization || raw.learningArea || raw.learning_area || raw.area
   ).map(storeText).filter(Boolean);
   const gradeLevels = storeGrades(raw.gradeLevels || raw.grade_levels || raw.grades);
+  const sectionIds = storeList(raw.sectionIds || raw.section_ids || raw.sectionsTaught || raw.sections_taught).map((item) => item && typeof item === "object" ? storeText(item.sectionId || item.section_id || item.id) : storeText(item)).filter(Boolean);
   const department = storeText(raw.department) || (gradeLevels.some((grade) => grade >= 11) ? "Senior High School" : "Junior High School");
   return {
     id: storeText(raw.id || raw.teacherId || raw.teacher_id),
@@ -1600,6 +1583,7 @@ function normalizeTeacher(raw, index) {
       0
     ) || 0,
     gradeLevels,
+    sectionIds: [...new Set(sectionIds)],
     status: storeText(raw.status) || "Active"
   };
 }
@@ -2266,12 +2250,14 @@ function staggerAssignment(section, teacherList, sectionIndex, busy, days, pool)
   const count = teacherList.length;
   if (!count) return [];
   const isFree = (teacher, period) => !teacher || days.every((day) => !busy.has(teacher.id + "|" + day + "|" + period));
-  const spread = [1, 3, 5, 7, 2, 4, 6];
-  const base = teacherList.map((_, index) => spread[((index - sectionIndex) % count + count) % count]);
+  const desired = (index) => (index + sectionIndex * 2) % pool + 1;
+  const base = teacherList.map((_, index) => desired(index));
   if (count > pool) {
     const used = [];
-    return teacherList.map((teacher) => {
-      for (let period = 1; period <= pool; period++) {
+    return teacherList.map((teacher, index) => {
+      const start = desired(index);
+      for (let step = 0; step < pool; step++) {
+        const period = (start - 1 + step) % pool + 1;
         if (!used.includes(period) && isFree(teacher, period)) {
           used.push(period);
           return period;
@@ -2335,112 +2321,6 @@ function areaMatches(teacherArea, subjectArea) {
   const rule = AREA_RULES.find((item) => item.area.toLowerCase() === subject);
   return Boolean(rule && rule.test.test(teacher));
 }
-var authInstance = null;
-var authWrapped = null;
-function getAuth(env) {
-  if (!env || !env.FREEBUFF_CLIENT_ID) return null;
-  if (!authInstance) {
-    authInstance = createFreebuffAuth({
-      clientId: env.FREEBUFF_CLIENT_ID,
-      issuer: env.FREEBUFF_ISSUER || "https://freebuff.com/oidc",
-      baseUrl: String(env.APP_ORIGIN || "").replace(/\/$/, "")
-    });
-  }
-  if (!authWrapped) {
-    const auth = authInstance;
-    authWrapped = auth.wrap((request, requestEnv) => app.fetch(request, requestEnv));
-  }
-  return authWrapped;
-}
-var SESSION_COOKIE = "atlas_session";
-var SESSION_SECONDS = 60 * 60 * 24 * 30;
-var PBKDF2_ROUNDS = 4e4;
-var signinFailures = /* @__PURE__ */ new Map();
-function readCookie(request, name) {
-  const header = request.headers.get("cookie") || "";
-  for (const part of header.split(";")) {
-    const index = part.indexOf("=");
-    if (index === -1) continue;
-    if (part.slice(0, index).trim() === name) return decodeURIComponent(part.slice(index + 1).trim());
-  }
-  return null;
-}
-function sessionCookie(value, maxAge) {
-  return SESSION_COOKIE + "=" + encodeURIComponent(value) + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + maxAge;
-}
-function randomToken(bytes) {
-  const buffer = crypto.getRandomValues(new Uint8Array(bytes || 32));
-  let binary = "";
-  for (const byte of buffer) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-async function sha256(text) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  let hex = "";
-  for (const byte of new Uint8Array(digest)) hex += byte.toString(16).padStart(2, "0");
-  return hex;
-}
-async function hashPassword(password, salt) {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
-  const saltBytes = Uint8Array.from(atob(salt.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: saltBytes, iterations: PBKDF2_ROUNDS, hash: "SHA-256" }, key, 256);
-  let binary = "";
-  for (const byte of new Uint8Array(bits)) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-async function verifyPassword(password, salt, expected) {
-  if (!password || !salt || !expected) return false;
-  const actual = await hashPassword(password, salt);
-  if (actual.length !== expected.length) return false;
-  let difference = 0;
-  for (let index = 0; index < actual.length; index += 1) {
-    difference |= actual.charCodeAt(index) ^ expected.charCodeAt(index);
-  }
-  return difference === 0;
-}
-function signinKey(request, email) {
-  const ip = request.headers.get("cf-connecting-ip") || "local";
-  return ip + "|" + String(email || "").toLowerCase();
-}
-function recentFailures(key) {
-  const entry = signinFailures.get(key);
-  if (!entry) return 0;
-  if (Date.now() - entry.first > 10 * 60 * 1e3) {
-    signinFailures.delete(key);
-    return 0;
-  }
-  return entry.count;
-}
-function noteFailure(key) {
-  const entry = signinFailures.get(key);
-  if (!entry || Date.now() - entry.first > 10 * 60 * 1e3) {
-    signinFailures.set(key, { count: 1, first: Date.now() });
-    return;
-  }
-  entry.count += 1;
-}
-function clearFailures(key) {
-  signinFailures.delete(key);
-}
-async function ensureAccountsTable(env) {
-  await env.DB.prepare(
-    'CREATE TABLE IF NOT EXISTS accounts (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, name TEXT, password_hash TEXT NOT NULL, salt TEXT NOT NULL, created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, school_id TEXT NOT NULL DEFAULT "general")'
-  ).run();
-  await env.DB.prepare('UPDATE accounts SET school_id = "general" WHERE school_id IS NULL').run();
-  await env.DB.prepare(
-    "CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, account_id INTEGER NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)"
-  ).run();
-}
-async function startSession(env, accountId) {
-  const token = randomToken(32);
-  const now = Date.now();
-  await ensureAccountsTable(env);
-  await env.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(new Date(now).toISOString()).run();
-  await env.DB.prepare(
-    "INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)"
-  ).bind(await sha256(token), accountId, new Date(now).toISOString(), new Date(now + SESSION_SECONDS * 1e3).toISOString()).run();
-  return token;
-}
 async function ensureArchiveTable(env) {
   await env.DB.prepare(
     "CREATE TABLE IF NOT EXISTS workspace_archive (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT, summary TEXT, created_at TEXT NOT NULL, snapshot TEXT NOT NULL)"
@@ -2451,38 +2331,6 @@ async function ensureMembersTable(env) {
     'CREATE TABLE IF NOT EXISTS members (sub TEXT PRIMARY KEY, name TEXT, email TEXT, picture TEXT, role TEXT NOT NULL, teacher_id TEXT, school_id TEXT NOT NULL DEFAULT "general", created_at TEXT NOT NULL, last_seen_at TEXT NOT NULL)'
   ).run();
   await env.DB.prepare('UPDATE members SET school_id = "general" WHERE school_id IS NULL').run();
-}
-async function memberRecord(env, sub) {
-  if (!env || !env.DB || !sub) return null;
-  try {
-    await ensureMembersTable(env);
-    return await env.DB.prepare("SELECT sub, name, email, role, teacher_id, school_id FROM members WHERE sub = ?").bind(sub).first();
-  } catch (error) {
-    console.error("Member lookup failed:", error.message);
-    return null;
-  }
-}
-async function resolveMemberRole(env, user) {
-  if (!env || !env.DB || !user) return "admin";
-  try {
-    await ensureMembersTable(env);
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const existing = await env.DB.prepare("SELECT role FROM members WHERE sub = ?").bind(user.sub).first();
-    if (existing) {
-      await env.DB.prepare("UPDATE members SET name = ?, email = ?, picture = ?, last_seen_at = ? WHERE sub = ?").bind(user.name || null, user.email || null, user.picture || null, now, user.sub).run();
-      return existing.role || "teacher";
-    }
-    const total = await env.DB.prepare("SELECT COUNT(*) AS total FROM members").first();
-    const first = !total || Number(total.total) === 0;
-    const role = first ? "admin" : "teacher";
-    await env.DB.prepare(
-      "INSERT INTO members (sub, name, email, picture, role, teacher_id, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)"
-    ).bind(user.sub, user.name || null, user.email || null, user.picture || null, role, now, now).run();
-    return role;
-  } catch (error) {
-    console.error("Member role lookup failed:", error.message);
-    return "teacher";
-  }
 }
 async function listMembers(env) {
   try {
@@ -2504,28 +2352,7 @@ async function listMembers(env) {
     return [];
   }
 }
-function findTeacherForMember(teachers, member, user) {
-  if (!teachers || !teachers.length) return null;
-  if (member && member.teacher_id) {
-    const linked = teachers.find((teacher) => teacher.id === member.teacher_id);
-    if (linked) return linked;
-  }
-  const name = String(user && user.name || member && member.name || "").trim().toLowerCase();
-  if (!name) return null;
-  const exact = teachers.find((teacher) => String(teacher.name || "").trim().toLowerCase() === name);
-  if (exact) return exact;
-  return teachers.find((teacher) => {
-    const candidate = String(teacher.name || "").trim().toLowerCase();
-    return candidate.length > 3 && (name.indexOf(candidate) !== -1 || candidate.indexOf(name) !== -1);
-  }) || null;
-}
-var worker_default = {
-  fetch(request, env, ctx) {
-    const wrapped = getAuth(env);
-    if (wrapped) return wrapped(request, env);
-    return app.fetch(request, env, ctx);
-  }
-};
+var worker_default = { fetch: (request, env) => app.fetch(request, env) };
 export {
   worker_default as default
 };

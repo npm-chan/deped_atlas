@@ -189,6 +189,12 @@
     tbody tr:hover { background: #fafcfe; }
     .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; color: var(--accent-2); font-weight: 600; }
     .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+    .table-wrap .actions {
+      position: sticky; right: 0; white-space: nowrap; text-align: right;
+      background: var(--panel); box-shadow: -8px 0 10px -8px rgba(16, 38, 59, .22);
+    }
+    .table-wrap th.actions { background: var(--panel-2); }
+    .table-wrap tbody tr:hover .actions { background: #fafcfe; }
     .empty { padding: 26px 12px; text-align: center; color: var(--muted); font-size: 12px; }
     .table-note { padding: 8px 10px; font-size: 10.5px; color: var(--muted); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 
@@ -349,7 +355,6 @@
           <span class="pill">Earliest class starts <strong id="earliestChip">7:00 AM</strong></span>
           <button class="pill pill-btn" id="tourBtn">✦ Guided Tour</button>
           <span class="pill" id="userChip" style="display:none"><span id="userName"></span> · <strong id="userRole"></strong></span>
-          <button class="pill pill-btn" id="signOutBtn" type="button" style="display:none">Sign out</button>
           <span class="pill">Shared workspace</span>
         </div>
       </header>
@@ -432,6 +437,8 @@
       assignments: [],
       gradeStartTimes: {},
       editTeacherId: null,
+      editSectionId: null,
+      editSubjectId: null,
       assignSectionId: null,
       assignSubjectId: null,
       assignTeacherId: null,
@@ -448,9 +455,7 @@
       history: [],
       archives: [],
       members: [],
-      myLoad: null,
       me: null,
-      authRequired: false,
       settings: null,
       tourStep: 0
     };
@@ -542,6 +547,18 @@
     function currentSection() {
       return state.sections.find(section => section.id === state.sectionId) || state.sections[0] || null;
     }
+    function currentGenerated() {
+      const section = currentSection();
+      const item = section && state.sectionSchedules ? state.sectionSchedules[section.id] : null;
+      if (!item) return state.generated;
+      const base = state.generated || {};
+      return Object.assign({}, base, {
+        schedule: Object.assign({}, base.schedule || {}, {
+          days: item.days,
+          counts: item.counts
+        })
+      });
+    }
 
     /* ---------- data ---------- */
 
@@ -552,7 +569,7 @@
         api("/health"), api("/subjects"), api("/teachers"), api("/sections"),
         api("/learning-areas"), api("/summary"), api("/config"), api("/policies/status"), api("/bell-schedule"),
         api("/assignments"), api("/admin/grade-start-times"), api("/admin/dataset"), api("/admin/settings"),
-        api("/admin/history"), api("/my-load"), api("/admin/members"), api("/admin/archive")
+        api("/admin/history"), api("/admin/members"), api("/admin/archive")
       ]);
       const value = index => results[index].status === "fulfilled" ? results[index].value : null;
 
@@ -570,9 +587,8 @@
       state.dataset = (value(11) && value(11).database) || null;
       state.settings = (value(12) && value(12).settings) || state.settings;
       state.history = (value(13) && value(13).entries) || [];
-      state.myLoad = value(14) || null;
-      state.members = (value(15) && value(15).members) || [];
-      state.archives = (value(16) && value(16).archives) || [];
+      state.members = (value(14) && value(14).members) || [];
+      state.archives = (value(15) && value(15).archives) || [];
       state.health = health;
 
       const online = Boolean(health);
@@ -580,6 +596,7 @@
       state.teachers = (teacherPayload && teacherPayload.teachers) || [];
       state.sections = (sectionPayload && sectionPayload.sections) || [];
       state.areas = (areaPayload && areaPayload.areas) || [];
+      state.sectionSchedules = {};
 
       if (!state.sectionId && state.sections.length) state.sectionId = state.sections[0].id;
       if (!state.assignSectionId && state.sections.length) state.assignSectionId = state.sections[0].id;
@@ -593,6 +610,9 @@
     }
 
     async function refreshPreview(silent) {
+      if (!state.sectionId || !state.sections.some(item => item.id === state.sectionId)) {
+        if (state.sections.length) state.sectionId = state.sections[0].id;
+      }
       const section = currentSection();
       if (!section || state.mode === "checking") return;
       try {
@@ -600,8 +620,12 @@
         state.generated = payload;
         state.generatedTerm = state.term;
         if (payload && payload.schedule && payload.schedule.bellSchedule) state.bell = payload.schedule.bellSchedule;
+        const map = {};
+        ((payload && payload.sectionSchedules) || []).forEach(item => { if (item && item.section) map[item.section.id] = item; });
+        state.sectionSchedules = map;
       } catch (error) {
         state.generated = { error: error.message };
+        state.sectionSchedules = {};
       }
       if (!silent) render();
     }
@@ -612,20 +636,35 @@
       const core = {}, friday = {};
       ((generated && generated.schedule && generated.schedule.days) || []).forEach(day => {
         (day.periods || []).forEach(entry => {
-          if (day.day === "Friday") friday[entry.period] = entry;
-          else core[day.day + ":" + entry.period] = entry;
+          const target = day.day === "Friday" ? friday : core;
+          const key = day.day === "Friday" ? entry.period : day.day + ":" + entry.period;
+          if (!target[key]) target[key] = [];
+          target[key].push(entry);
         });
       });
       return { core: core, friday: friday };
     }
 
     function paperCell(entry, openTime) {
-      if (!entry) return openTime ? '<td class="open">Open time</td>' : '<td class="empty">—</td>';
-      const subject = entry.subject || {};
-      const teacher = subject.teacherName
-        ? '<span class="tt-teacher">' + esc(subject.teacherName) + '</span>'
-        : '<span class="tt-teacher warn">Unassigned</span>';
-      return '<td title="' + esc(subject.code || "") + '"><span class="tt-subject">' + esc(subject.name || subject.code || "") + "</span>" + teacher + "</td>";
+      const arr = Array.isArray(entry) ? entry : (entry ? [entry] : []);
+      if (!arr.length) return openTime ? '<td class="open">Open time</td>' : '<td class="empty">—</td>';
+      const lines = arr.map(item => {
+        const subject = item.subject || {};
+        const teacher = subject.teacherName
+          ? '<span class="tt-teacher">' + esc(subject.teacherName) + '</span>'
+          : '<span class="tt-teacher warn">Unassigned</span>';
+        return '<div class="tt-line"><span class="tt-subject">' + esc(subject.name || subject.code || "") + "</span>" + teacher + '</div>';
+      }).join("");
+      return '<td>' + lines + '</td>';
+    }
+
+    function conflictList(generated) {
+      const conflicts = (generated && generated.conflicts) || [];
+      if (!Array.isArray(conflicts) || !conflicts.length) return "";
+      return '<div style="margin-top:12px"><h3 style="font-size:13px;margin-bottom:6px">Teacher conflicts and suggestions</h3>' +
+        conflicts.map(item => '<div class="conflict warn"><div class="desc"><strong>' + esc(item.subjectCode || item.subjectName || "Subject") + '</strong> — ' + esc(item.sectionName || "") + ': ' + esc(item.reason || "Could not be placed") + '</div>' +
+          (item.suggestion ? '<div class="fix">Suggestion: ' + esc(item.suggestion) + '</div>' : "") + '</div>').join("") +
+"</div>";
     }
 
     function paperSchedule(generated, section) {
@@ -754,7 +793,7 @@
               state.sections.map(item => '<option value="' + esc(item.id) + '"' + (section && item.id === section.id ? " selected" : "") + ">" + esc(sectionLine(item)) + "</option>").join("") +
             "</select></div>" +
           "</div>" +
-          paperSchedule(state.generated, section) +
+          paperSchedule(currentGenerated(), section) +
         "</div>";
     }
 
@@ -805,7 +844,9 @@
     }
 
     function teacherForm(editing) {
-      const teacher = editing || { name: "", learningArea: "", weeklyHours: 18, gradeLevels: [7, 8] };
+      const teacher = editing || { name: "", learningArea: "", weeklyHours: 18, gradeLevels: [7, 8], sectionIds: [] };
+      const taughtGrades = (teacher.gradeLevels || []).map(Number);
+      const chosenSections = (teacher.sectionIds || []).map(String);
       return '<div class="form-panel"><div class="grid g3">' +
         '<div class="field"><label for="tName">Full name</label><input class="input" id="tName" value="' + esc(teacher.name) + '" placeholder="Juan Dela Cruz"></div>' +
         '<div class="field"><label for="tArea">Learning area</label><select class="input" id="tArea">' +
@@ -814,9 +855,29 @@
         '<div class="field"><label for="tHours">Weekly hours</label><input class="input" id="tHours" type="number" min="1" max="40" value="' + esc(teacher.weeklyHours || 18) + '"></div>' +
       '</div><div class="field"><label>Grade levels taught</label><div style="display:flex;gap:10px;flex-wrap:wrap">' +
         GRADES.map(grade => '<label class="small" style="display:flex;align-items:center;gap:5px"><input type="checkbox" class="tGrade" value="' + grade + '"' +
-          ((teacher.gradeLevels || []).map(Number).includes(grade) ? " checked" : "") + "> Grade " + grade + "</label>").join("") +
+          (taughtGrades.includes(grade) ? " checked" : "") + "> Grade " + grade + "</label>").join("") +
+      '</div><div class="hint" style="margin-top:6px">Tick the sections this teacher handles in each grade. Multiple sections are allowed. Generation uses these picks. Leave all unticked to match by grade and learning area.</div>' +
+      GRADES.map(grade => {
+        const list = state.sections.filter(section => Number(section.grade) === grade);
+        return '<div class="tSectionGroup" data-grade="' + grade + '"' + (taughtGrades.includes(grade) ? "" : ' style="display:none"') + '>' +
+          '<div class="tiny muted" style="margin-top:10px">Grade ' + grade + ' sections</div>' +
+          (list.length
+            ? '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">' + list.map(section =>
+              '<label class="small" style="display:flex;align-items:center;gap:5px"><input type="checkbox" class="tSection" data-grade="' + grade + '" value="' + esc(section.id) + '"' +
+              (chosenSections.includes(String(section.id)) ? " checked" : "") + "> " + esc(section.name) + "</label>").join("") + "</div>"
+            : '<div class="tiny muted">No sections for Grade ' + grade + ' yet.</div>') +
+        "</div>";
+      }).join("") +
       '</div></div><div style="display:flex;gap:8px"><button class="btn btn-primary" data-action="save-teacher">' + (editing ? "Save changes" : "Save teacher") + '</button>' +
       '<button class="btn btn-ghost" data-action="close-form">Cancel</button></div></div>';
+    }
+
+    function teacherSectionNames(teacher) {
+      const names = (teacher.sectionIds || []).map(id => {
+        const section = state.sections.find(item => item.id === id);
+        return section ? section.name : null;
+      }).filter(Boolean);
+      return names.length ? names.join(", ") : "—";
     }
 
     function renderTeachers() {
@@ -844,12 +905,13 @@
         '<select class="input" id="teacherGrade" style="width:auto" title="Filter by grade level">' + gradeOptions + '</select>' +
         '<button class="btn btn-primary" data-action="toggle-teacher-form">Add Teacher</button></div></div>' +
         (state.openForm === "teacher" ? teacherForm(editing) : "") +
-        '<div class="table-wrap"><table><thead><tr><th>Name</th><th>Learning Area</th><th>Grade Levels</th><th>Weekly Load</th><th></th></tr></thead><tbody>' +
+        '<div class="table-wrap"><table><thead><tr><th>Name</th><th>Learning Area</th><th>Grade Levels</th><th>Sections</th><th>Weekly Load</th><th></th></tr></thead><tbody>' +
         (rows.map(teacher => "<tr><td><strong>" + esc(teacher.name) + "</strong></td><td>" + esc(teacher.learningArea) +
-          "</td><td>" + esc((teacher.gradeLevels || []).map(grade => "Grade " + grade).join(", ")) + "</td><td>" + esc(teacher.weeklyHours) + " h</td>" +
+          "</td><td>" + esc((teacher.gradeLevels || []).map(grade => "Grade " + grade).join(", ")) + "</td><td>" + esc(teacherSectionNames(teacher)) +
+          "</td><td>" + esc(teacher.weeklyHours) + " h</td>" +
           '<td style="text-align:right;white-space:nowrap"><button class="btn btn-ghost btn-small" data-edit-teacher="' + esc(teacher.id) + '">Edit</button> ' +
           '<button class="btn btn-danger btn-small" data-del-teacher="' + esc(teacher.id) + '">Remove</button></td></tr>').join("") ||
-          '<tr><td colspan="5" class="empty">No faculty records for this grade.</td></tr>') +
+          '<tr><td colspan="6" class="empty">No faculty records for this grade.</td></tr>') +
         "</tbody></table></div><div class=\"table-note\"><span>Showing " + rows.length + " of " + state.teachers.length + " faculty</span><span>Weekly loads feed the dashboard KPI</span></div></div>" +
 
         '<div class="card"><div class="card-head"><div><h2>Teaching Assignments</h2><div class="hint">One teacher per subject per section. The classroom schedule follows these assignments before falling back to learning-area matching.</div></div></div>' +
@@ -913,7 +975,7 @@
       return "<tr><td><span class=\"code\">" + esc(subject.code) + "</span></td><td>" + esc(subject.name) + (subject.isHGP ? ' <span class="chip info">HGP</span>' : "") +
         "</td><td>" + esc(termLabel(subject.term)) + "</td><td>" + esc(subject.weeklyMeetings) +
         "</td><td>" + (subject.isFridayOnly ? '<span class="chip warning">Friday</span>' : '<span class="chip">Mon–Thu</span>') +
-        '</td><td style="text-align:right"><button class="btn btn-danger btn-small" data-del-subject="' + esc(subject.id) + '">Delete</button></td></tr>';
+        '</td><td class="actions"><button class="btn btn-ghost btn-small" data-edit-subject="' + esc(subject.id) + '">Edit</button> <button class="btn btn-danger btn-small" data-del-subject="' + esc(subject.id) + '">Delete</button></td></tr>';
     }
 
     function renderSubjects() {
@@ -921,27 +983,29 @@
       const groups = GRADES
         .map(grade => ({ grade: grade, list: rows.filter(subject => Number(subject.gradeLevel) === grade) }))
         .filter(group => group.list.length);
+      const editing = state.editSubjectId ? state.subjects.find(subject => subject.id === state.editSubjectId) : null;
+      const draft = editing || { code: "", name: "", schoolLevel: "JHS", gradeLevel: 7, term: state.term, weeklyMeetings: 4, isFridayOnly: false, isHGP: false };
 
       return modeBanner() + '<div class="card">' +
         '<div class="card-head"><div><h2>Subject Catalog</h2><div class="hint">Subjects are grouped by grade level · ' + rows.length + ' shown</div></div>' +
         '<div class="toolbar"><select class="input" id="levelFilter" style="width:auto"><option value="all">All levels</option><option value="JHS"' + (state.level === "JHS" ? " selected" : "") + '>JHS</option><option value="SHS"' + (state.level === "SHS" ? " selected" : "") + '>SHS</option></select>' +
         '<input class="input" id="subjectSearch" placeholder="Search code or name" value="' + esc(state.query) + '" style="width:180px">' +
         '<button class="btn btn-primary" data-action="toggle-subject-form">Add subject</button></div></div>' +
-        (state.openForm === "subject" ? '<div class="form-panel"><div class="grid g3">' +
-          '<div class="field"><label for="nsCode">Code</label><input class="input" id="nsCode" placeholder="ENG9"></div>' +
-          '<div class="field"><label for="nsName">Name</label><input class="input" id="nsName" placeholder="English 9"></div>' +
-          '<div class="field"><label for="nsLevel">School level</label><select class="input" id="nsLevel"><option>JHS</option><option>SHS</option></select></div>' +
-          '<div class="field"><label for="nsGrade">Grade</label><select class="input" id="nsGrade">' + GRADES.map(grade => "<option>" + grade + "</option>").join("") + "</select></div>" +
-          '<div class="field"><label for="nsMeetings">Meetings / week</label><input class="input" id="nsMeetings" type="number" min="1" max="12" value="4"></div>' +
-          '<div class="field"><label for="nsTerm">Term</label><select class="input" id="nsTerm">' + TERMS.map(term => '<option value="' + term + '"' + (state.term === term ? " selected" : "") + ">" + termLabel(term) + "</option>").join("") + "</select></div>" +
-          '</div><div class="inline"><label class="small muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="nsFriday"> Friday-only</label>' +
-          '<label class="small muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="nsHgp"> HGP</label>' +
-          '<button class="btn btn-primary" data-action="create-subject" style="margin-left:auto">Create subject</button><button class="btn btn-ghost" data-action="close-form">Cancel</button></div></div>' : "") +
+        (state.openForm === "subject" ? '<div class="form-panel"><div class="card-head" style="padding:0 0 8px"><div><h2 style="font-size:16px">' + (editing ? "Edit subject" : "New subject") + '</h2><div class="hint">Code, grade and meetings drive the weekly schedule.</div></div></div><div class="grid g3">' +
+          '<div class="field"><label for="nsCode">Code</label><input class="input" id="nsCode" value="' + esc(draft.code || "") + '" placeholder="ENG9"></div>' +
+          '<div class="field"><label for="nsName">Name</label><input class="input" id="nsName" value="' + esc(draft.name || "") + '" placeholder="English 9"></div>' +
+          '<div class="field"><label for="nsLevel">School level</label><select class="input" id="nsLevel">' + ["JHS", "SHS"].map(value => '<option' + (value === draft.schoolLevel ? " selected" : "") + ">" + value + "</option>").join("") + "</select></div>" +
+          '<div class="field"><label for="nsGrade">Grade</label><select class="input" id="nsGrade">' + GRADES.map(grade => '<option' + (Number(draft.gradeLevel) === grade ? " selected" : "") + ">" + grade + "</option>").join("") + "</select></div>" +
+          '<div class="field"><label for="nsMeetings">Meetings / week</label><input class="input" id="nsMeetings" type="number" min="1" max="12" value="' + esc(draft.weeklyMeetings || 4) + '"></div>' +
+          '<div class="field"><label for="nsTerm">Term</label><select class="input" id="nsTerm">' + TERMS.map(term => '<option value="' + term + '"' + ((draft.term || state.term) === term ? " selected" : "") + ">" + termLabel(term) + "</option>").join("") + "</select></div>" +
+          '</div><div class="inline"><label class="small muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="nsFriday"' + (draft.isFridayOnly ? " checked" : "") + '> Friday-only</label>' +
+          '<label class="small muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="nsHgp"' + (draft.isHGP ? " checked" : "") + '> HGP</label>' +
+          '<button class="btn btn-primary" data-action="save-subject" style="margin-left:auto">' + (editing ? "Save changes" : "Create subject") + '</button><button class="btn btn-ghost" data-action="close-form">Cancel</button></div></div>' : "") +
         "</div>" +
         (groups.length ? groups.map(group =>
           '<div class="card"><div class="card-head"><div><h2>Grade ' + group.grade + '</h2><div class="hint">' +
             (group.grade >= 11 ? "Senior High School" : "Junior High School") + " · " + group.list.length + " subject" + (group.list.length === 1 ? "" : "s") +
-          '</div></div></div><div class="table-wrap"><table><thead><tr><th>Code</th><th>Subject</th><th>Term</th><th>Meetings</th><th>Pattern</th><th></th></tr></thead><tbody>' +
+          '</div></div></div><div class="table-wrap"><table><thead><tr><th>Code</th><th>Subject</th><th>Term</th><th>Meetings</th><th>Pattern</th><th class="actions"></th></tr></thead><tbody>' +
           group.list.map(subjectRow).join("") + "</tbody></table></div></div>").join("")
           : '<div class="card"><div class="empty">No subjects match this filter.</div></div>');
     }
@@ -953,36 +1017,43 @@
         const count = state.sections.filter(section => Number(section.grade) === value).length;
         return '<option value="' + value + '"' + (value === grade ? " selected" : "") + ">Grade " + value + " · " + count + " section" + (count === 1 ? "" : "s") + "</option>";
       }).join("");
+      const editing = state.editSectionId ? state.sections.find(section => section.id === state.editSectionId) : null;
+      const draft = editing || { name: "", grade: grade, adviserId: "", room: "", shift: "Morning", program: "Regular", strand: "" };
+      const programOptions = ["Regular", "RFS", "ESPS/STEP"].map(value => '<option value="' + value + '"' + (value === (draft.program || "Regular") ? " selected" : "") + ">" + value + "</option>").join("");
 
       return modeBanner() + '<div class="card">' +
-        '<div class="card-head"><div><h2>Class Sections</h2><div class="hint">Pick a grade level to view its sections.</div></div>' +
+        '<div class="card-head"><div><h2>Class Sections</h2><div class="hint">Pick a grade level to view, edit or add its sections.</div></div>' +
         '<div class="toolbar"><select class="input" id="sectionGrade" style="width:auto">' + gradeSelect + '</select>' +
         '<button class="btn btn-primary" data-action="toggle-section-form">Add Section</button></div></div>' +
-        (state.openForm === "section" ? '<div class="form-panel"><div class="grid g3">' +
-          '<div class="field"><label for="secName">Section name</label><input class="input" id="secName" placeholder="Sampaguita"></div>' +
-          '<div class="field"><label for="secGrade">Grade</label><select class="input" id="secGrade">' + GRADES.map(value => "<option" + (value === grade ? " selected" : "") + ">" + value + "</option>").join("") + "</select></div>" +
-          '<div class="field"><label for="secAdviser">Adviser</label><select class="input" id="secAdviser">' + state.teachers.map(teacher => '<option value="' + esc(teacher.id) + '">' + esc(teacher.name) + "</option>").join("") + "</select></div>" +
-          '<div class="field"><label for="secRoom">Room</label><input class="input" id="secRoom" placeholder="Room 7-H"></div>' +
-          '<div class="field"><label for="secShift">Shift</label><select class="input" id="secShift"><option>Morning</option><option>Afternoon</option></select></div>' +
-          '</div><div style="display:flex;gap:8px"><button class="btn btn-primary" data-action="add-section">Save section</button><button class="btn btn-ghost" data-action="close-form">Cancel</button></div></div>' : "") +
-        '<div class="table-wrap"><table><thead><tr><th>Section</th><th>Grade</th><th>Level</th><th>Adviser</th><th>Room</th><th>Shift</th><th>Strand</th><th></th></tr></thead><tbody>' +
+        (state.openForm === "section" ? '<div class="form-panel"><div class="card-head" style="padding:0 0 8px"><div><h2 style="font-size:16px">' + (editing ? "Edit section" : "New section") + '</h2><div class="hint">Regular, RFS and ESPS/STEP set the class bell times used in schedule generation.</div></div></div><div class="grid g3">' +
+          '<div class="field"><label for="secName">Section name</label><input class="input" id="secName" value="' + esc(draft.name || "") + '" placeholder="Sampaguita"></div>' +
+          '<div class="field"><label for="secGrade">Grade</label><select class="input" id="secGrade">' + GRADES.map(value => "<option" + (Number(draft.grade) === value ? " selected" : "") + ">" + value + "</option>").join("") + "</select></div>" +
+          '<div class="field" id="secProgramField"' + (Number(draft.grade) >= 11 ? ' style="display:none"' : '') + '><label for="secProgram">Type (JHS)</label><select class="input" id="secProgram">' + programOptions + "</select></div>" +
+          '<div class="field"><label for="secAdviser">Adviser</label><select class="input" id="secAdviser"><option value="">Unassigned</option>' + state.teachers.map(teacher => '<option value="' + esc(teacher.id) + '"' + (String(teacher.id) === String(draft.adviserId || "") ? " selected" : "") + '>' + esc(teacher.name) + "</option>").join("") + "</select></div>" +
+          '<div class="field"><label for="secRoom">Room</label><input class="input" id="secRoom" value="' + esc(draft.room || "") + '" placeholder="Room 7-H"></div>' +
+          '<div class="field"><label for="secShift">Shift</label><select class="input" id="secShift">' + ["Morning", "Afternoon"].map(value => '<option' + (value === draft.shift ? " selected" : "") + ">" + value + "</option>").join("") + "</select></div>" +
+          '<div class="field" id="secStrandField"' + (Number(draft.grade) <= 10 ? ' style="display:none"' : '') + '><label for="secStrand">Strand (SHS)</label><input class="input" id="secStrand" value="' + esc(draft.strand || "") + '" placeholder="GAS"></div>' +
+          '</div><div style="display:flex;gap:8px"><button class="btn btn-primary" data-action="save-section">' + (editing ? "Save changes" : "Save section") + '</button><button class="btn btn-ghost" data-action="close-form">Cancel</button></div></div>' : "") +
+        '<div class="table-wrap"><table><thead><tr><th>Section</th><th>Grade</th><th>Level</th><th>Type</th><th>Adviser</th><th>Room</th><th>Shift</th><th>Strand</th><th class="actions"></th></tr></thead><tbody>' +
         (rows.map(section => "<tr><td><strong>" + esc(section.name) + "</strong></td><td>" + esc(section.grade) + "</td><td>" + esc(section.schoolLevel) +
-          "</td><td>" + esc(section.adviserName) + "</td><td>" + esc(section.room) + "</td><td>" + esc(section.shift) + "</td><td>" + esc(section.strand || "—") +
-          '</td><td style="text-align:right"><button class="btn btn-danger btn-small" data-del-section="' + esc(section.id) + '">Delete</button></td></tr>').join("") ||
-          '<tr><td colspan="8" class="empty">No sections for Grade ' + grade + ".</td></tr>") +
+          "</td><td>" + esc(section.program || "Regular") + "</td><td>" + esc(section.adviserName) + "</td><td>" + esc(section.room) + "</td><td>" + esc(section.shift) + "</td><td>" + esc(section.strand || "—") +
+          '</td><td class="actions"><button class="btn btn-ghost btn-small" data-edit-section="' + esc(section.id) + '">Edit</button> <button class="btn btn-danger btn-small" data-del-section="' + esc(section.id) + '">Delete</button></td></tr>').join("") ||
+          '<tr><td colspan="9" class="empty">No sections for Grade ' + grade + ".</td></tr>") +
         '</tbody></table></div><div class="table-note"><span>Grade ' + grade + " · " + rows.length + ' sections</span><span>Selected grade controls this list</span></div></div>';
     }
 
     function renderClassroom() {
       const section = currentSection();
-      const counts = state.generated && state.generated.counts;
+      const generated = currentGenerated();
+      const counts = generated && generated.counts;
       return modeBanner() + '<div class="card print-target">' +
         '<div class="card-head"><div><h2>Classroom Schedule</h2><div class="hint">' + (section ? esc(sectionLine(section)) + " · Adviser " + esc(section.adviserName) : "No section selected") + "</div></div>" +
         '<div class="toolbar"><div class="field" style="min-width:220px;margin:0"><label for="classSection">Section</label><select class="input" id="classSection">' +
           state.sections.map(item => '<option value="' + esc(item.id) + '"' + (section && item.id === section.id ? " selected" : "") + ">" + esc(sectionLine(item)) + "</option>").join("") +
         '</select></div><button class="btn btn-primary" data-action="generate">Generate</button><button class="btn btn-ghost" data-action="print">Print</button></div></div>' +
-        paperSchedule(state.generated, section) +
+        paperSchedule(generated, section) +
         (counts ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px"><span class="chip neutral">' + esc(counts.placed) + ' placements</span><span class="chip neutral">' + esc(counts.subjects) + ' subjects</span><span class="chip neutral">' + esc(termLabel(state.generatedTerm || state.term)) + '</span><span class="chip info">Generated for Grade ' + esc(section ? section.grade : "") + "</span></div>" : "") +
+        conflictList(state.generated) +
         "</div>";
     }
 
@@ -1219,7 +1290,7 @@
 
         '<div class="card"><div class="card-head"><div><h2>System Help / Guided Tour</h2><div class="hint">Replay the ATLAS walkthrough at any time. It highlights the modules and controls shown when you first open the app.</div></div></div>' +
           '<div class="inline"><button class="btn btn-primary" data-action="start-tour">Start ATLAS Guided Tour</button>' +
-          '<button class="btn btn-ghost" data-action="reset-tour">Reset Tour (Show on Next Login)</button></div></div>' +
+          '<button class="btn btn-ghost" data-action="reset-tour">Reset Tour</button></div></div>' +
           renderAccountsCard();
     }
 
@@ -1252,6 +1323,7 @@
       try {
         await post("/admin/archive", { label: label });
         state.generated = null;
+        state.sectionSchedules = {};
         await loadData(true);
         toast("Archived " + label + " — the workspace is ready for the next school year");
       } catch (error) {
@@ -1264,6 +1336,7 @@
       try {
         await post("/admin/archive/" + encodeURIComponent(id) + "/restore", {});
         state.generated = null;
+        state.sectionSchedules = {};
         await loadData(true);
         toast("Archived school year restored");
       } catch (error) {
@@ -1272,42 +1345,22 @@
     }
 
     function renderMyLoad() {
-      const load = state.myLoad;
-      const me = state.me;
-      const who = me && me.user ? (me.user.name || me.user.email || "your account") : "your account";
-      const head = '<div class="card-head"><div><h2>My Load</h2><div class="hint">Signed in as ' + esc(who) + '.</div></div>';
-      if (!load) {
-        return '<div class="card">' + head + '</div><div class="tiny muted">Loading your teaching load…</div></div>';
-      }
-      if (!load.linked) {
-        return '<div class="card">' + head + '</div>' +
-          '<div class="tiny muted" style="margin-top:6px">' + esc(load.message || "Your account is not linked to a faculty record yet.") + '</div></div>';
-      }
-      const teacher = load.teacher || {};
-      return '<div class="card">' + head + '<span class="chip">' + (load.weeklyMeetings || 0) + ' meetings / week</span></div>' +
-        '<div class="tiny muted" style="margin-top:6px">' + esc(teacher.learningArea || "") + (teacher.department ? " · " + esc(teacher.department) : "") + '</div>' +
-        (load.assignments && load.assignments.length
-          ? '<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Section</th><th>Grade</th><th>Subject</th><th>Meetings</th></tr></thead><tbody>' +
-            load.assignments.map(item => '<tr><td>' + esc(item.section ? item.section.name : "—") + '</td><td>' + esc(item.section ? "Grade " + item.section.grade : "—") + '</td><td>' + esc(item.subject ? item.subject.code + " · " + item.subject.name : "—") + '</td><td>' + esc(String(item.subject ? item.subject.weeklyMeetings : "")) + '</td></tr>').join("") +
-            '</tbody></table></div>'
-          : '<div class="tiny muted" style="margin-top:10px">No teaching assignments yet.</div>') +
-        '</div>';
+      // No sign-in, so there is no personal teaching load to show.
+      return '<div class="card"><div class="card-head"><div><h2>My Load</h2><div class="hint">This build has no sign-in, so there is no personal teaching load. Use Teachers &amp; Loads for every faculty record.</div></div></div></div>';
     }
 
     function renderAccountsCard() {
       const members = state.members || [];
       const teachers = state.teachers || [];
-      const authEnabled = state.me ? state.me.authEnabled !== false : true;
-      return '<div class="card" style="margin-top:12px"><div class="card-head"><div><h2>Accounts &amp; roles</h2><div class="hint">Everyone who signed in. Admins can change the workspace; teachers read the shared data and see their own load.</div></div><span class="chip neutral">' + members.length + '</span></div>' +
+      return '<div class="card" style="margin-top:12px"><div class="card-head"><div><h2>Accounts &amp; roles</h2><div class="hint">Members of this workspace. Admins can change the workspace; teachers read the shared data and see their own load.</div></div><span class="chip neutral">' + members.length + '</span></div>' +
         (!members.length
-          ? '<div class="tiny muted">No accounts yet. They appear after someone signs in with Freebuff.</div>'
+          ? '<div class="tiny muted">There is no sign-in, so there are no accounts to list. Everyone opens the same shared workspace.</div>'
           : '<div class="table-wrap"><table><thead><tr><th>Account</th><th>Role</th><th>Faculty record</th><th>Last seen</th></tr></thead><tbody>' +
             members.map(member => '<tr><td><strong>' + esc(member.name || member.email || member.sub.slice(0, 10)) + '</strong>' + (member.email ? '<div class="tiny muted">' + esc(member.email) + '</div>' : '') + '</td>' +
-              '<td><select class="input" data-account-role="' + esc(member.sub) + '"' + (authEnabled ? '' : ' disabled') + '><option value="teacher"' + (member.role === "teacher" ? " selected" : "") + '>Teacher</option><option value="admin"' + (member.role === "admin" ? " selected" : "") + '>Admin</option></select></td>' +
-              '<td><select class="input" data-account-teacher="' + esc(member.sub) + '"' + (authEnabled ? '' : ' disabled') + '><option value="">(not linked)</option>' + teachers.map(teacher => '<option value="' + esc(teacher.id) + '"' + (member.teacherId === teacher.id ? " selected" : "") + '>' + esc(teacher.name) + '</option>').join("") + '</select></td>' +
+              '<td><select class="input" data-account-role="' + esc(member.sub) + '"><option value="teacher"' + (member.role === "teacher" ? " selected" : "") + '>Teacher</option><option value="admin"' + (member.role === "admin" ? " selected" : "") + '>Admin</option></select></td>' +
+              '<td><select class="input" data-account-teacher="' + esc(member.sub) + '"><option value="">(not linked)</option>' + teachers.map(teacher => '<option value="' + esc(teacher.id) + '"' + (member.teacherId === teacher.id ? " selected" : "") + '>' + esc(teacher.name) + '</option>').join("") + '</select></td>' +
               '<td class="tiny muted">' + esc(member.lastSeenAt ? new Date(member.lastSeenAt).toLocaleString() : "") + '</td></tr>').join("") +
             '</tbody></table></div>') +
-        (authEnabled ? '' : '<div class="tiny muted" style="margin-top:8px">Sign in is not configured on this deployment, so everyone is an admin.</div>') +
         '</div>';
     }
 
@@ -1325,20 +1378,9 @@
       }
     }
 
-    async function signOutNow() {
-      const provider = (state.me && state.me.provider) || null;
-      try { await fetch(API_BASE + "/auth/signout", { method: "POST" }); } catch (error) { /* ignore */ }
-      if (provider === "freebuff") {
-        try { await fetch("/auth/freebuff/signout", { method: "POST" }); } catch (error) { /* ignore */ }
-      }
-      location.reload();
-    }
-
-    async function initSession() {
-      // No sign-in required - show the app shell immediately as guest admin
-      state.me = { signedIn: true, authEnabled: true, provider: "guest", role: "admin", user: { name: "Super Admin", email: null } };
-      state.authRequired = false;
-      return true;
+    function initSession() {
+      // No sign-in: the app is open to everyone, as one shared admin.
+      state.me = { signedIn: true, provider: "guest", role: "admin", user: { name: "Shared workspace", email: null } };
     }
 
     function applyIdentity() {
@@ -1349,13 +1391,9 @@
         const chip = document.getElementById("userChip");
         const nameEl = document.getElementById("userName");
         const roleEl = document.getElementById("userRole");
-        const form = document.getElementById("signOutForm");
         if (chip) chip.style.display = "";
-        if (nameEl) nameEl.textContent = me.user.name || me.user.email || "Signed in";
-        if (roleEl) roleEl.textContent = admin ? "Admin" : "Teacher";
-        if (form) form.style.display = "";
-        const outBtn = document.getElementById("signOutBtn");
-        if (outBtn) outBtn.style.display = "";
+        if (nameEl) nameEl.textContent = me.user.name || me.user.email || "Shared workspace";
+        if (roleEl) roleEl.textContent = "Admin";
       }
       document.querySelectorAll("[data-admin]").forEach(el => { el.style.display = admin ? "" : "none"; });
       const mine = document.querySelector('[data-view="my-load"]');
@@ -1365,11 +1403,8 @@
 
           function renderHistoryCard() {
       const entries = state.history || [];
-      const hasAdmin = state.me && state.me.role === 'admin';
       return '<div class="card" style="margin-top:12px"><div class="card-head"><div><h2>Version history</h2><div class="hint">Every saved change is kept in the shared database. Restore an earlier version if an import or edit went wrong.</div>' +
-        (hasAdmin
-          ? '<div class="tiny" style="margin-top:6px;display:inline-flex;align-items:center;gap:6px;border:1px solid #e6c98b;background:#fff9ec;border-radius:999px;padding:2px 10px"><strong>Changes logged</strong></div>'
-          : '<div class="tiny" style="margin-top:6px;display:inline-flex;align-items:center;gap:6px;border:1px solid #e6c98b;background:#fff9ec;border-radius:999px;padding:2px 10px"><strong>Unverified changes</strong><span style="color:#5b7186;font-size:11px">(signed in as student)</span></div>') +
+        '<div class="tiny" style="margin-top:6px;display:inline-flex;align-items:center;gap:6px;border:1px solid #e6c98b;background:#fff9ec;border-radius:999px;padding:2px 10px"><strong>Changes logged</strong></div>' +
         '<span class="chip neutral">Last ' + entries.length + '</span></div>' +
         (entries.length
           ? '<div class="table-wrap"><table><thead><tr><th>When</th><th>Change</th><th>By</th><th>Records</th><th></th></tr></thead><tbody>' +
@@ -1395,6 +1430,7 @@
       try {
         await post("/admin/history/" + encodeURIComponent(id) + "/restore", {});
         state.generated = null;
+        state.sectionSchedules = {};
         state.validation = null;
         state.imported = { snapshot: null, fileName: "", counts: null, error: "", importing: false };
         await loadData(true);
@@ -1476,6 +1512,7 @@
         state.settings = result.settings;
         setSave("saved");
         state.generated = null;
+        state.sectionSchedules = {};
         await loadData(true);
         toast(message || "Admin settings saved; schedules regenerated");
       } catch (error) {
@@ -1553,6 +1590,7 @@
         await post("/admin/reset", {});
         state.sectionId = null;
         state.generated = null;
+        state.sectionSchedules = {};
         state.validation = null;
         state.imported = { snapshot: null, fileName: "", counts: null, error: "", importing: false };
         state.years = [];
@@ -1607,7 +1645,7 @@
 
     function resetTour() {
       try { localStorage.removeItem("atlas-tour-seen"); } catch (error) { /* storage unavailable */ }
-      toast("Tour reset — it will show on your next login");
+      toast("Tour reset — it will show again");
     }
 
 
@@ -1641,12 +1679,28 @@
       host.querySelectorAll("[data-del-subject]").forEach(btn => btn.addEventListener("click", () => deleteSubject(btn.dataset.delSubject)));
       host.querySelectorAll("[data-del-teacher]").forEach(btn => btn.addEventListener("click", () => deleteTeacher(btn.dataset.delTeacher)));
       host.querySelectorAll("[data-del-section]").forEach(btn => btn.addEventListener("click", () => deleteSection(btn.dataset.delSection)));
+      host.querySelectorAll("[data-edit-section]").forEach(btn => btn.addEventListener("click", () => {
+        state.editSectionId = btn.dataset.editSection;
+        state.openForm = "section";
+        render();
+      }));
+      host.querySelectorAll("[data-edit-subject]").forEach(btn => btn.addEventListener("click", () => {
+        state.editSubjectId = btn.dataset.editSubject;
+        state.openForm = "subject";
+        render();
+      }));
       host.querySelectorAll("[data-del-assignment]").forEach(btn => btn.addEventListener("click", () => removeAssignment(btn.dataset.delAssignment)));
       host.querySelectorAll("[data-save-start]").forEach(btn => btn.addEventListener("click", () => saveStartTime(Number(btn.dataset.saveStart))));
       host.querySelectorAll("[data-edit-teacher]").forEach(btn => btn.addEventListener("click", () => {
         state.editTeacherId = btn.dataset.editTeacher;
         state.openForm = "teacher";
         render();
+      }));
+      host.querySelectorAll(".tGrade").forEach(input => input.addEventListener("change", () => {
+        const group = host.querySelector('.tSectionGroup[data-grade="' + input.value + '"]');
+        if (!group) return;
+        group.style.display = input.checked ? "" : "none";
+        if (!input.checked) group.querySelectorAll(".tSection").forEach(box => { box.checked = false; });
       }));
 
       host.querySelectorAll("[data-action]").forEach(btn => {
@@ -1656,14 +1710,14 @@
           "print": printSchedule,
           "validate": validatePolicies,
           "set-meetings": setMeetings,
-          "create-subject": createSubject,
+          "save-subject": saveSubjectFromForm,
           "save-teacher": saveTeacherFromForm,
           "add-assignment": createAssignment,
-          "add-section": addSection,
+          "save-section": saveSectionFromForm,
           "toggle-teacher-form": () => { state.openForm = state.openForm === "teacher" ? null : "teacher"; state.editTeacherId = null; render(); },
-          "toggle-section-form": () => { state.openForm = state.openForm === "section" ? null : "section"; render(); },
-          "toggle-subject-form": () => { state.openForm = state.openForm === "subject" ? null : "subject"; render(); },
-          "close-form": () => { state.openForm = null; state.editTeacherId = null; render(); },
+          "toggle-section-form": () => { state.editSectionId = null; state.openForm = state.openForm === "section" ? null : "section"; render(); },
+          "toggle-subject-form": () => { state.editSubjectId = null; state.openForm = state.openForm === "subject" ? null : "subject"; render(); },
+          "close-form": () => { state.openForm = null; state.editTeacherId = null; state.editSectionId = null; state.editSubjectId = null; render(); },
           "add-year": addYear,
           "check-live": checkLive,
           "embed-live": () => { state.live.embedded = true; render(); },
@@ -1701,11 +1755,19 @@
       };
 
       bindChange("logoFile", uploadLogo);
-      bindChange("previewSection", () => { state.sectionId = formValue("previewSection"); refreshPreview(false); });
-      bindChange("classSection", () => { state.sectionId = formValue("classSection"); refreshPreview(false); });
+      bindChange("previewSection", () => { state.sectionId = formValue("previewSection"); if (state.sectionSchedules && state.sectionSchedules[state.sectionId]) render(); else refreshPreview(false); });
+      bindChange("classSection", () => { state.sectionId = formValue("classSection"); if (state.sectionSchedules && state.sectionSchedules[state.sectionId]) render(); else refreshPreview(false); });
       bindChange("levelFilter", () => { state.level = formValue("levelFilter"); render(); });
       bindChange("teacherGrade", () => { state.teacherGrade = formValue("teacherGrade"); render(); });
       bindChange("sectionGrade", () => { state.sectionGrade = Number(formValue("sectionGrade")); render(); });
+      bindChange("secGrade", () => {
+        const grade = Number(document.getElementById("secGrade").value);
+        const jhs = grade <= 10;
+        const pf = document.getElementById("secProgramField");
+        const sf = document.getElementById("secStrandField");
+        if (pf) pf.style.display = jhs ? "" : "none";
+        if (sf) sf.style.display = jhs ? "none" : "";
+      });
       bindChange("assignSection", () => {
         state.assignSectionId = formValue("assignSection");
         state.assignSubjectId = null;
@@ -1764,31 +1826,36 @@
       }
     }
 
-    async function createSubject() {
+    async function saveSubjectFromForm() {
+      const editing = state.editSubjectId ? state.subjects.find(subject => subject.id === state.editSubjectId) : null;
+      const meetings = Number(document.getElementById("nsMeetings").value) || 4;
+      const friday = document.getElementById("nsFriday").checked;
       const subject = {
-        id: "subj-" + Date.now(),
+        ...(editing || {}),
+        id: editing ? editing.id : "subj-" + Date.now(),
         code: (document.getElementById("nsCode").value || "").trim().toUpperCase(),
         name: (document.getElementById("nsName").value || "").trim(),
-        type: "CORE",
+        type: (editing && editing.type) || "CORE",
         schoolLevel: document.getElementById("nsLevel").value,
         gradeLevel: Number(document.getElementById("nsGrade").value),
         term: document.getElementById("nsTerm").value,
-        schoolYear: "2026-2027",
-        units: 10,
-        hoursPerWeek: Number(document.getElementById("nsMeetings").value) || 4,
-        weeklyMeetings: Number(document.getElementById("nsMeetings").value) || 4,
-        preferredDays: document.getElementById("nsFriday").checked ? ["Friday"] : ["Monday", "Tuesday", "Wednesday", "Thursday"],
-        isFridayOnly: document.getElementById("nsFriday").checked,
+        schoolYear: (editing && editing.schoolYear) || "2026-2027",
+        units: (editing && editing.units) || 10,
+        hoursPerWeek: meetings,
+        weeklyMeetings: meetings,
+        preferredDays: friday ? ["Friday"] : ["Monday", "Tuesday", "Wednesday", "Thursday"],
+        isFridayOnly: friday,
         isHGP: document.getElementById("nsHgp").checked
       };
       if (!subject.code || !subject.name) { toast("Code and name are required", "warn"); return; }
       try {
-        await post("/admin/subjects", { subject: subject, action: "create" });
+        await post("/admin/subjects", { subject: subject, action: editing ? "update" : "create" });
         state.openForm = null;
-        toast("Subject created");
+        state.editSubjectId = null;
+        toast(editing ? "Subject updated" : "Subject created");
         await loadData(true);
       } catch (error) {
-        toast("Create failed: " + error.message, "error");
+        toast((editing ? "Update" : "Create") + " failed: " + error.message, "error");
       }
     }
 
@@ -1796,6 +1863,7 @@
       if (!confirm("Delete this subject from the catalog?")) return;
       try {
         await api("/subjects/" + encodeURIComponent(id), { method: "DELETE" });
+        if (state.editSubjectId === id) state.editSubjectId = null;
         toast("Subject deleted");
         await loadData(true);
       } catch (error) { toast("Delete failed: " + error.message, "error"); }
@@ -1826,23 +1894,32 @@
       } catch (error) { toast("Remove failed: " + error.message, "error"); }
     }
 
-    async function addSection() {
+    async function saveSectionFromForm() {
+      const id = state.editSectionId;
+      const existing = id ? state.sections.find(section => section.id === id) : null;
       const name = (document.getElementById("secName").value || "").trim();
       const grade = Number(document.getElementById("secGrade").value);
       if (!name) { toast("Section name is required", "warn"); return; }
       const adviserId = document.getElementById("secAdviser").value;
       const adviser = state.teachers.find(teacher => teacher.id === adviserId);
+      const jhs = grade <= 10;
+      const program = jhs ? document.getElementById("secProgram").value : "Regular";
+      const strand = jhs ? null : ((document.getElementById("secStrand").value || "").trim() || null);
       try {
         await post("/sections", { section: {
+          ...(existing || {}),
+          id: id || undefined,
           name: name, grade: grade, schoolLevel: grade >= 11 ? "SHS" : "JHS",
-          adviserId: adviserId, adviserName: adviser ? adviser.name : "Unassigned",
+          adviserId: adviserId || null, adviserName: adviser ? adviser.name : "Unassigned",
           room: (document.getElementById("secRoom").value || "").trim() || "Room " + grade + "-H",
-          shift: document.getElementById("secShift").value, strand: grade >= 11 ? "GAS" : null
+          shift: document.getElementById("secShift").value, program: program,
+          strand: strand || (grade >= 11 ? "GAS" : null)
         } });
         state.openForm = null;
-        toast("Section added");
+        state.editSectionId = null;
+        toast(id ? "Section updated" : "Section added");
         await loadData(true);
-      } catch (error) { toast("Add failed: " + error.message, "error"); }
+      } catch (error) { toast("Save failed: " + error.message, "error"); }
     }
 
     async function deleteSection(id) {
@@ -1850,6 +1927,7 @@
       try {
         await api("/sections/" + encodeURIComponent(id), { method: "DELETE" });
         if (state.sectionId === id) state.sectionId = null;
+        if (state.editSectionId === id) state.editSectionId = null;
         toast("Section deleted");
         await loadData(true);
       } catch (error) { toast("Delete failed: " + error.message, "error"); }
@@ -1892,6 +1970,9 @@
       const learningArea = formValue("tArea");
       const weeklyHours = Number(formValue("tHours")) || 18;
       const gradeLevels = Array.from(document.querySelectorAll(".tGrade:checked")).map(input => Number(input.value));
+      const sectionIds = Array.from(document.querySelectorAll(".tSection:checked"))
+        .filter(input => gradeLevels.includes(Number(input.dataset.grade)))
+        .map(input => input.value);
       if (!name) { toast("Teacher name is required", "warn"); return; }
       if (!gradeLevels.length) { toast("Select at least one grade level", "warn"); return; }
       try {
@@ -1901,6 +1982,7 @@
           learningArea: learningArea,
           weeklyHours: weeklyHours,
           gradeLevels: gradeLevels,
+          sectionIds: sectionIds,
           department: gradeLevels.every(grade => grade >= 11) ? "Senior High School" : "Junior High School",
           status: "Active"
         } });
@@ -1985,17 +2067,18 @@
     }
 
     function exportSchedule() {
-      const maps = schedMaps(state.generated);
-      const bell = (state.generated && state.generated.bellSchedule) || state.bell || [];
+      const generated = currentGenerated();
+      const maps = schedMaps(generated);
+      const bell = (generated && generated.bellSchedule) || state.bell || [];
       const rows = [["Day", "Period", "Time", "Subject", "Teacher"]];
       bell.forEach(slot => {
         if (slot.break || !slot.period) return;
         TT_DAYS.forEach(day => {
-          const entry = maps.core[day + ":" + slot.period];
-          if (entry) rows.push([day, slot.period, slot.start + " - " + slot.end, entry.subject.name, entry.subject.teacherName || "Unassigned"]);
+          const entries = maps.core[day + ":" + slot.period] || [];
+          entries.forEach(entry => rows.push([day, slot.period, slot.start + " - " + slot.end, entry.subject.name, entry.subject.teacherName || "Unassigned"]));
         });
-        const fridayEntry = maps.friday[slot.period];
-        if (fridayEntry) rows.push(["Friday", slot.period, slot.start + " - " + slot.end, fridayEntry.subject.name, fridayEntry.subject.teacherName || "Unassigned"]);
+        const fridayEntries = maps.friday[slot.period] || [];
+        fridayEntries.forEach(entry => rows.push(["Friday", slot.period, slot.start + " - " + slot.end, entry.subject.name, entry.subject.teacherName || "Unassigned"]));
       });
       downloadCsv("atlas-timetable.csv", rows);
     }
@@ -2154,6 +2237,7 @@
         state.assignSubjectId = null;
         state.assignTeacherId = null;
         state.generated = null;
+        state.sectionSchedules = {};
         state.generatedTerm = null;
         state.validation = null;
         state.imported = { snapshot: null, fileName: "", counts: null, error: "", importing: false };
@@ -2278,17 +2362,14 @@
 
     document.querySelectorAll(".top-chips [data-go]").forEach(btn => btn.addEventListener("click", () => { state.view = btn.dataset.go; render(); }));
     document.getElementById("tourBtn").addEventListener("click", openTour);
-    document.getElementById("signOutBtn").addEventListener("click", signOutNow);
     document.getElementById("assistantBtn").addEventListener("click", openAssistant);
     document.getElementById("modal").addEventListener("keydown", event => { if (event.key === "Escape") closeModal(); });
 
     setMode("checking");
     render();
-    initSession().then(ready => {
-      if (!ready) return;
-      applyIdentity();
-      loadData(true);
-    });
+    initSession();
+    applyIdentity();
+    loadData(true);
 
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
