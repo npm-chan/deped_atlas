@@ -1638,24 +1638,7 @@ const app = {
               subject.type = nextType
               fixed += 1
             }
-            // Fix Friday-only subjects missing Friday period assignments
-            if (subject.isFridayOnly) {
-              if (!subject.periodAssignments || !Array.isArray(subject.periodAssignments.Friday) || subject.periodAssignments.Friday.length === 0) {
-                subject.periodAssignments = subject.periodAssignments || {}
-                subject.periodAssignments.Friday = [1]
-                fixed += 1
-              }
-            }
           })
-          // Fix missing HGP schedules per grade
-          const existingHgpGrades = new Set((dataStore.hgpSchedules || []).map(h => Number(h.gradeLevel)))
-          for (const g of [7,8,9,10,11,12]) {
-            if (!existingHgpGrades.has(g)) {
-              if (!dataStore.hgpSchedules) dataStore.hgpSchedules = []
-              dataStore.hgpSchedules.push({ gradeLevel: g, day: 'Friday', period: 1, duration: 1 })
-              fixed += 1
-            }
-          }
           if (fixed > 0) {
             if (await persistAfterChange()) return persistConflictResponse()
           }

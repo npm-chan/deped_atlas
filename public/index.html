@@ -1966,12 +1966,14 @@
       try {
         const res = await post("/admin/auto-fix", { workingTerm: state.term });
         setSave("saved");
-        toast("Auto-fixed " + (res.fixed || 0) + " issue(s)");
         await loadData(true);
         // Re-run validation to refresh the conflicts view
+        let remaining = 0;
         try {
           state.validation = await post("/policies/validate", { subjects: state.subjects, workingTerm: state.term });
+          remaining = (state.validation && state.validation.totalConflicts) || 0;
         } catch (e) { /* ignore */ }
+        toast("Auto-fixed " + (res.fixed || 0) + " issue(s). " + remaining + " conflict(s) remain.");
         if (state.view !== "conflicts") state.view = "conflicts";
         render();
       } catch (error) {

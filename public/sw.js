@@ -1,6 +1,6 @@
 // ATLAS offline shell. Only static files are cached: API responses and auth
 // routes always go to the network, so no school data or session is stored here.
-const CACHE = "atlas-shell-v20";
+const CACHE = "atlas-shell-v21";
 const BASE = new URL("./", self.location).href;
 const SHELL = [
   BASE,
