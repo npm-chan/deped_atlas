@@ -1015,8 +1015,8 @@
 
       const assignSection = state.sections.find(section => section.id === state.assignSectionId) || state.sections[0] || null;
       const assignSubjects = assignSection
-        ? state.subjects.filter(subject => Number(subject.gradeLevel) === Number(assignSection.grade) && (!subject.schoolYear || subject.schoolYear === state.schoolYear) && (!subject.term || subject.term === state.term))
-        : state.subjects.filter(subject => (!subject.schoolYear || subject.schoolYear === state.schoolYear) && (!subject.term || subject.term === state.term));
+        ? activeSubjects().filter(subject => Number(subject.gradeLevel) === Number(assignSection.grade))
+        : activeSubjects();
 
       return modeBanner() + '<div class="card">' +
         '<div class="card-head"><div><h2>Faculty Roster</h2><div class="hint">' + state.teachers.length + ' faculty members · ' + summary().hours.toLocaleString() + ' total weekly hours</div></div>' +
@@ -1083,12 +1083,10 @@
 
     function electiveSubjectOptions(grade, selected) {
       const codes = new Set((selected || []).map(value => String(value).trim().toUpperCase()));
-      const subjects = (state.subjects || []).filter(subject =>
+      const subjects = activeSubjects().filter(subject =>
         Number(subject.gradeLevel) === Number(grade) &&
         String(subject.schoolLevel || "").toUpperCase() === "SHS" &&
-        String(subject.type || "").toLowerCase().startsWith("elective") &&
-        (!subject.schoolYear || subject.schoolYear === state.schoolYear) &&
-        (!subject.term || subject.term === state.term)
+        String(subject.type || "").toLowerCase().startsWith("elective")
       );
       const seen = new Set();
       return subjects
@@ -1102,11 +1100,16 @@
       return opts.map(value => '<option' + (String(selected || "").toLowerCase() === value.toLowerCase() ? " selected" : "") + '>' + value + '</option>').join("");
     }
 
+    function activeSubjects() {
+      return (state.subjects || []).filter(subject =>
+        (!subject.schoolYear || subject.schoolYear === state.schoolYear) &&
+        (!subject.term || subject.term === state.term)
+      );
+    }
+
     function scopedSubjects() {
-      return state.subjects.filter(subject => {
+      return activeSubjects().filter(subject => {
         if (state.level !== "all" && subject.schoolLevel !== state.level) return false;
-        if (subject.schoolYear && subject.schoolYear !== state.schoolYear) return false;
-        if (subject.term && subject.term !== state.term) return false;
         if (!state.query) return true;
         const q = state.query.toLowerCase();
         return ((subject.code || "") + " " + (subject.name || "")).toLowerCase().includes(q);
@@ -1988,8 +1991,7 @@
 
     async function validatePolicies() {
       try {
-        const activeSubjects = (state.subjects || []).filter(subject => (!subject.schoolYear || subject.schoolYear === state.schoolYear) && (!subject.term || subject.term === state.term));
-        state.validation = await post("/policies/validate", { subjects: activeSubjects, workingTerm: state.term });
+        state.validation = await post("/policies/validate", { subjects: activeSubjects(), workingTerm: state.term });
         state.saveStatus = "saved";
       } catch (error) {
         toast("Validation failed: " + error.message, "error");
@@ -2018,8 +2020,7 @@
         // Re-run validation to refresh the conflicts view
         let remaining = 0;
         try {
-          const activeSubjects = (state.subjects || []).filter(subject => (!subject.schoolYear || subject.schoolYear === state.schoolYear) && (!subject.term || subject.term === state.term));
-          state.validation = await post("/policies/validate", { subjects: activeSubjects, workingTerm: state.term });
+          state.validation = await post("/policies/validate", { subjects: activeSubjects(), workingTerm: state.term });
           remaining = (state.validation && state.validation.totalConflicts) || 0;
           remaining += state.teacherConflicts.length;
         } catch (e) { /* ignore */ }
