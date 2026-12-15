@@ -2316,6 +2316,8 @@
     }
 
     async function deleteYear(yearValue) {
+      const used = (state.subjects || []).filter(subject => String(subject.schoolYear || "") === String(yearValue)).length;
+      if (used) { toast("Cannot delete: " + used + " subject(s) use this school year", "warn"); return; }
       if (!confirm("Delete " + yearValue + "?")) return;
       syncTermInputs();
       state.years = state.years.filter(year => year.year !== yearValue);
@@ -2334,9 +2336,11 @@
     }
 
     async function deleteTerm(key) {
+      const year = state.years.find(item => item.active) || state.years[0];
+      const used = (state.subjects || []).filter(subject => String(subject.term || "") === String(key) && String(subject.schoolYear || "") === String(year && year.year)).length;
+      if (used) { toast("Cannot delete: " + used + " subject(s) use this term", "warn"); return; }
       if (!confirm("Delete " + termLabel(key) + "?")) return;
       syncTermInputs();
-      const year = state.years.find(item => item.active) || state.years[0];
       if (!year || (year.terms || []).length <= 1) { toast("Keep at least one term", "warn"); return; }
       year.terms = (year.terms || []).filter(term => term.key !== key);
       if (state.term === key) state.term = (year.terms[0] && year.terms[0].key) || "1st";
