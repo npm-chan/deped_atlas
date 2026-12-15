@@ -1178,7 +1178,7 @@
       const names = ["Meetings", "Mon–Thu", "Split", "Friday", "HGP", "JHS CRUD", "SHS term"];
       return modeBanner() + '<div class="card">' +
         '<div class="card-head"><div><h2>Seven-Policy Validation</h2><div class="hint">Checks the active term ' + esc(termLabel(state.term)) + " against all ATLAS policies.</div></div>" +
-        '<button class="btn btn-primary" data-action="validate">Validate Schedule</button></div>' +
+        '<button class="btn btn-primary" data-action="validate">Validate Schedule</button> <button class="btn btn-ghost" data-action="auto-fix-conflicts">Auto-fix</button></div>' +
         (v ? '<div class="grid g4" style="margin-bottom:14px">' +
           '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Errors</div><div class="value" style="font-size:22px;color:var(--error)">' + esc(v.errors || 0) + "</div></div>" +
           '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Warnings</div><div class="value" style="font-size:22px;color:var(--warn)">' + esc(v.warnings || 0) + "</div></div>" +
@@ -1848,6 +1848,7 @@
           "add-year": addYear,
           "copy-subjects": openCopySubjectsModal,
           "dedupe-subjects": dedupeSubjects,
+          "auto-fix-conflicts": autoFixConflicts,
           "check-live": checkLive,
           "embed-live": () => { state.live.embedded = true; render(); },
           "import-file": parseImportFile,
@@ -1958,6 +1959,25 @@
       }
       if (state.view !== "conflicts") state.view = "conflicts";
       render();
+    }
+
+    async function autoFixConflicts() {
+      setSave("saving");
+      try {
+        const res = await post("/admin/auto-fix", { workingTerm: state.term });
+        setSave("saved");
+        toast("Auto-fixed " + (res.fixed || 0) + " issue(s)");
+        await loadData(true);
+        // Re-run validation to refresh the conflicts view
+        try {
+          state.validation = await post("/policies/validate", { subjects: state.subjects, workingTerm: state.term });
+        } catch (e) { /* ignore */ }
+        if (state.view !== "conflicts") state.view = "conflicts";
+        render();
+      } catch (error) {
+        setSave("failed");
+        toast("Auto-fix failed: " + error.message, "error");
+      }
     }
 
     async function setMeetings() {

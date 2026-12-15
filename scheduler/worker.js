@@ -1589,6 +1589,87 @@ const app = {
         }
       }
 
+      // POST /api/admin/auto-fix - Apply safe automatic fixes to subject policy conflicts
+      if (path === '/api/admin/auto-fix' && method === 'POST') {
+        try {
+          const body = await request.json().catch(() => ({}))
+          const workingTerm = storeText(body.workingTerm) || storeText(dataStore.meta && dataStore.meta.term) || '1st'
+          const subjects = dataStore.getSubjects()
+          let fixed = 0
+          subjects.forEach(subject => {
+            const level = storeText(subject.schoolLevel)
+            // Fix missing weeklyMeetings with sensible defaults
+            if (subject.weeklyMeetings === undefined || subject.weeklyMeetings === null) {
+              subject.weeklyMeetings = (level === 'SHS' ? 5 : 4)
+              fixed += 1
+            }
+            // Fix JHS grade range
+            if (level === 'JHS') {
+              const g = Number(subject.gradeLevel)
+              if (!Number.isNaN(g)) {
+                if (g < 7) { subject.gradeLevel = 7; fixed += 1 }
+                else if (g > 10) { subject.gradeLevel = 10; fixed += 1 }
+              }
+            }
+            // Fix SHS grade range
+            if (level === 'SHS') {
+              const g = Number(subject.gradeLevel)
+              if (!Number.isNaN(g)) {
+                if (g < 11) { subject.gradeLevel = 11; fixed += 1 }
+                else if (g > 12) { subject.gradeLevel = 12; fixed += 1 }
+              }
+              // Fix missing term
+              if (!storeText(subject.term)) {
+                subject.term = workingTerm
+                fixed += 1
+              }
+            }
+            // Canonicalize classification
+            const lower = storeText(subject.type).toLowerCase()
+            let nextType = storeText(subject.type)
+            if (level === 'JHS') {
+              nextType = (lower.indexOf('special') !== -1) ? 'Specialized' : 'Regular'
+            } else {
+              if (lower.indexOf('electiv') !== -1) nextType = 'Electives'
+              else if (lower.indexOf('special') !== -1) nextType = 'Specialized'
+              else nextType = 'Core'
+            }
+            if (nextType !== storeText(subject.type)) {
+              subject.type = nextType
+              fixed += 1
+            }
+            // Fix Friday-only subjects missing Friday period assignments
+            if (subject.isFridayOnly) {
+              if (!subject.periodAssignments || !Array.isArray(subject.periodAssignments.Friday) || subject.periodAssignments.Friday.length === 0) {
+                subject.periodAssignments = subject.periodAssignments || {}
+                subject.periodAssignments.Friday = [1]
+                fixed += 1
+              }
+            }
+          })
+          // Fix missing HGP schedules per grade
+          const existingHgpGrades = new Set((dataStore.hgpSchedules || []).map(h => Number(h.gradeLevel)))
+          for (const g of [7,8,9,10,11,12]) {
+            if (!existingHgpGrades.has(g)) {
+              if (!dataStore.hgpSchedules) dataStore.hgpSchedules = []
+              dataStore.hgpSchedules.push({ gradeLevel: g, day: 'Friday', period: 1, duration: 1 })
+              fixed += 1
+            }
+          }
+          if (fixed > 0) {
+            if (await persistAfterChange()) return persistConflictResponse()
+          }
+          return new Response(JSON.stringify({ success: true, fixed, total: subjects.length }), {
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json', ...corsHeaders }
+          })
+        }
+      }
+
       // GET /api/activities - Admin-added Open Time activities
       if (path === '/api/activities' && method === 'GET') {
         const sectionId = storeText(url.searchParams.get('sectionId'))
