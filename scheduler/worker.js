@@ -287,6 +287,8 @@ const app = {
               headers: { 'Content-Type': 'application/json', ...corsHeaders }
             })
           }
+          // Persist period assignments and HGP schedules to the workspace
+          if (await persistAfterChange()) return persistConflictResponse()
           return new Response(JSON.stringify(result), {
             headers: { 'Content-Type': 'application/json', ...corsHeaders }
           })

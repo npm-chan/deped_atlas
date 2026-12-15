@@ -234,6 +234,7 @@ var app = {
               headers: { "Content-Type": "application/json", ...corsHeaders }
             });
           }
+          if (await persistAfterChange()) return persistConflictResponse();
           return new Response(JSON.stringify(result), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
