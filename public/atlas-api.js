@@ -1011,9 +1011,9 @@ var app = {
               subject.type = nextType;
               fixed += 1;
             }
-            if (subject.isFridayOnly) {
-              const fp = subject.periodAssignments && Array.isArray(subject.periodAssignments.Friday) ? subject.periodAssignments.Friday.slice().sort((a, b) => a - b) : [];
-              let contiguous = fp.length > 0;
+            const fp = subject.periodAssignments && Array.isArray(subject.periodAssignments.Friday) ? subject.periodAssignments.Friday.slice().sort((a, b) => a - b) : [];
+            if (fp.length > 0) {
+              let contiguous = true;
               for (let i = 1; i < fp.length; i++) {
                 if (fp[i] !== fp[i - 1] + 1) {
                   contiguous = false;
@@ -1021,8 +1021,7 @@ var app = {
                 }
               }
               if (!contiguous) {
-                const meetings = Math.max(2, Number(subject.weeklyMeetings) || 2);
-                const size = Math.min(meetings, 4);
+                const size = fp.length;
                 subject.periodAssignments = subject.periodAssignments || {};
                 subject.periodAssignments.Friday = Array.from({ length: size }, (_, i) => i + 1);
                 fixed += 1;
@@ -2319,6 +2318,68 @@ function applyGeneratedPeriods(schedules, gradeLevel) {
     dataStore.hgpSchedules.push(...hgpEntries);
   }
 }
+function isSpecialProgramSection(program) {
+  return program === "RFS" || program === "ESPS/STEP";
+}
+function isSpecialProgramSubject(subject) {
+  if (!subject || subject.isHGP) return false;
+  if ((subject.program || "Regular") === "Special Program") return true;
+  const grade = Number(subject.gradeLevel);
+  const isJHS = subject.schoolLevel === "JHS" || grade >= 7 && grade <= 10;
+  if (!isJHS) return false;
+  return /research|rfs/i.test(String((subject.name || "") + " " + (subject.code || "")));
+}
+function isResearchSubject(subject) {
+  return /research|rfs/i.test(String(subject && subject.name || "") + " " + String(subject && subject.code || ""));
+}
+function subjectAppliesToSection(subject, program) {
+  if (isSpecialProgramSection(program)) return true;
+  if (isSpecialProgramSubject(subject)) return false;
+  return true;
+}
+function isElectiveSubject(subject) {
+  return /^elective/i.test(String(subject && subject.type || ""));
+}
+function getSectionElectiveCodes(section) {
+  const codes = section && (section.electiveCodes || section.elective_codes || section.electives);
+  return new Set((Array.isArray(codes) ? codes : []).map((code) => String(code || "").trim().toUpperCase()).filter(Boolean));
+}
+function buildSubjectLists(allSubjects, gradeOrSection, programArg, subjectsByGrade) {
+  const section = gradeOrSection && typeof gradeOrSection === "object" && gradeOrSection.grade != null ? gradeOrSection : null;
+  const grade = section ? section.grade : gradeOrSection;
+  const program = section ? section.program || "Regular" : programArg || "Regular";
+  const key = Number(grade) + "|" + (program || "Regular");
+  if (!subjectsByGrade.has(key)) {
+    const seenCodes = /* @__PURE__ */ new Set();
+    const gradeSubjects = allSubjects.filter(
+      (subject) => (Number(subject.gradeLevel) === Number(grade) || Number(subject.hgpGradeLevel) === Number(grade)) && subjectAppliesToSection(subject, program)
+    ).filter((subject) => {
+      const dedupeKey = String(subject.code || subject.name || "").trim().toUpperCase() + "|" + String(subject.program || "Regular");
+      if (!dedupeKey || seenCodes.has(dedupeKey)) return false;
+      seenCodes.add(dedupeKey);
+      return true;
+    });
+    const lists = {
+      core: gradeSubjects.filter((subject) => !subject.isFridayOnly && !subject.isHGP),
+      friday: gradeSubjects.filter((subject) => subject.isFridayOnly && !subject.isHGP),
+      hgp: gradeSubjects.filter((subject) => subject.isHGP)
+    };
+    subjectsByGrade.set(key, lists);
+  }
+  const base = subjectsByGrade.get(key);
+  const codes = getSectionElectiveCodes(section);
+  const filterElectives = (list) => (list || []).filter((subject) => {
+    if (!isElectiveSubject(subject)) return true;
+    if (!section) return true;
+    if (codes.size === 0) return false;
+    return codes.has(String(subject.code || "").trim().toUpperCase());
+  });
+  return {
+    core: filterElectives(base.core),
+    friday: filterElectives(base.friday),
+    hgp: base.hgp
+  };
+}
 async function generateSchedule(workingTerm, gradeLevel) {
   const allSubjects = (await dataStore.getSubjects()).filter((subject) => !subject.term || String(subject.term) === String(workingTerm));
   const teachers = await dataStore.getTeachers();
@@ -2327,63 +2388,7 @@ async function generateSchedule(workingTerm, gradeLevel) {
   const gradeSections = sections.filter((section) => Number(section.grade) === gradeLevel);
   const targetSection = gradeSections[0] || null;
   const subjectsByGrade = /* @__PURE__ */ new Map();
-  const isSpecialProgramSection = (program) => program === "RFS" || program === "ESPS/STEP";
-  const isSpecialProgramSubject = (subject) => {
-    if (!subject || subject.isHGP) return false;
-    if ((subject.program || "Regular") === "Special Program") return true;
-    const grade = Number(subject.gradeLevel);
-    const isJHS = subject.schoolLevel === "JHS" || grade >= 7 && grade <= 10;
-    if (!isJHS) return false;
-    return /research|rfs/i.test(String((subject.name || "") + " " + (subject.code || "")));
-  };
-  const isResearchSubject = (subject) => /research|rfs/i.test(String(subject && subject.name || "") + " " + String(subject && subject.code || ""));
-  const subjectAppliesToSection = (subject, program) => {
-    if (isSpecialProgramSection(program)) return true;
-    if (isSpecialProgramSubject(subject)) return false;
-    return true;
-  };
-  const isElectiveSubject = (subject) => /^elective/i.test(String(subject && subject.type || ""));
-  const sectionElectiveCodes = (section) => {
-    const codes = section && (section.electiveCodes || section.elective_codes || section.electives);
-    return new Set((Array.isArray(codes) ? codes : []).map((code) => String(code || "").trim().toUpperCase()).filter(Boolean));
-  };
-  const listsFor = (gradeOrSection, programArg) => {
-    const section = gradeOrSection && typeof gradeOrSection === "object" && gradeOrSection.grade != null ? gradeOrSection : null;
-    const grade = section ? section.grade : gradeOrSection;
-    const program = section ? section.program || "Regular" : programArg || "Regular";
-    const key = Number(grade) + "|" + (program || "Regular");
-    if (!subjectsByGrade.has(key)) {
-      const seenCodes = /* @__PURE__ */ new Set();
-      const gradeSubjects = allSubjects.filter(
-        (subject) => (Number(subject.gradeLevel) === Number(grade) || Number(subject.hgpGradeLevel) === Number(grade)) && subjectAppliesToSection(subject, program)
-      ).filter((subject) => {
-        const dedupeKey = String(subject.code || subject.name || "").trim().toUpperCase() + "|" + String(subject.program || "Regular");
-        if (!dedupeKey || seenCodes.has(dedupeKey)) return false;
-        seenCodes.add(dedupeKey);
-        return true;
-      });
-      const lists = {
-        core: gradeSubjects.filter((subject) => !subject.isFridayOnly && !subject.isHGP),
-        friday: gradeSubjects.filter((subject) => subject.isFridayOnly && !subject.isHGP),
-        hgp: gradeSubjects.filter((subject) => subject.isHGP)
-      };
-      subjectsByGrade.set(key, lists);
-    }
-    const base = subjectsByGrade.get(key);
-    const codes = sectionElectiveCodes(section);
-    const filterElectives = (list) => (list || []).filter((subject) => {
-      if (!isElectiveSubject(subject)) return true;
-      if (!section) return true;
-      if (codes.size === 0) return false;
-      return codes.has(String(subject.code || "").trim().toUpperCase());
-    });
-    return {
-      core: filterElectives(base.core),
-      friday: filterElectives(base.friday),
-      hgp: base.hgp
-    };
-  };
-  const targetSubjects = listsFor(targetSection || gradeLevel, targetSection && targetSection.program);
+  const targetSubjects = buildSubjectLists(allSubjects, targetSection || gradeLevel, targetSection && targetSection.program, subjectsByGrade);
   if (!targetSubjects.core.length && !targetSubjects.friday.length && !targetSubjects.hgp.length) {
     return { error: "No subjects found for Grade " + gradeLevel, status: 400 };
   }
@@ -2454,7 +2459,7 @@ async function generateSchedule(workingTerm, gradeLevel) {
     (a, b) => Number(a.grade) - Number(b.grade) || String(a.name).localeCompare(String(b.name))
   );
   orderedSections.forEach((section) => {
-    const lists = listsFor(section);
+    const lists = buildSubjectLists(allSubjects, section, section.program, subjectsByGrade);
     if (!lists.core.length && !lists.friday.length && !lists.hgp.length) return;
     const coreSubjects = lists.core;
     const fridaySubjects = lists.friday;
