@@ -2326,7 +2326,7 @@
         state.years.forEach(year => { year.active = false; });
         state.years[0].active = true;
         state.schoolYear = state.years[0].year;
-        state.term = "1st";
+        state.term = (state.years[0].terms && state.years[0].terms[0] && state.years[0].terms[0].key) || "1st";
       }
       await persistYears("School year deleted");
       await refreshPreview(true);
