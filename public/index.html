@@ -443,6 +443,7 @@
       generated: null,
       generatedTerm: null,
       validation: null,
+      teacherConflicts: [],
       sectionGrade: 7,
       teacherGrade: "all",
       assignments: [],
@@ -642,6 +643,15 @@
         state.years = yearPayload.years;
         state.schoolYear = yearPayload.activeSchoolYear || state.schoolYear;
         state.term = yearPayload.activeTerm || state.term;
+      } else {
+        try {
+          const savedYears = JSON.parse(localStorage.getItem("atlas.years") || "null");
+          if (savedYears && Array.isArray(savedYears.years) && savedYears.years.length) {
+            state.years = savedYears.years;
+            if (state.schoolYear === "No school year" && savedYears.activeSchoolYear) state.schoolYear = savedYears.activeSchoolYear;
+            if (state.term === "1st" && !(state.settings && state.settings.activeTerm) && savedYears.activeTerm) state.term = savedYears.activeTerm;
+          }
+        } catch (error) { /* storage unavailable */ }
       }
       state.history = (value(13) && value(13).entries) || [];
       state.members = (value(14) && value(14).members) || [];
@@ -682,6 +692,14 @@
         const payload = await post("/schedule/generate", { workingTerm: state.term, gradeLevel: section.grade, sectionId: section.id });
         state.generated = payload;
         state.generatedTerm = state.term;
+        const genConflicts = (payload && Array.isArray(payload.conflicts)) ? payload.conflicts : [];
+        state.teacherConflicts = genConflicts.map(item => ({
+          id: "tc-" + (item.subjectCode || "") + "-" + (item.sectionName || ""),
+          type: "ERROR",
+          severity: "ERROR",
+          description: (item.subjectCode || item.subjectName || "Subject") + " — " + (item.sectionName || "") + ": " + (item.reason || "Could not be placed"),
+          suggestedSolution: item.suggestion || ""
+        }));
         if (payload && payload.schedule && payload.schedule.bellSchedule) state.bell = payload.schedule.bellSchedule;
         const map = {};
         ((payload && payload.sectionSchedules) || []).forEach(item => { if (item && item.section) map[item.section.id] = item; });
@@ -909,7 +927,16 @@
           (year.active ? "" : '<button class="btn btn-ghost btn-small" data-year="' + esc(year.year) + '">Set active</button>') + "</td></tr>").join("") +
         "</tbody></table></div>" +
         '<div class="form-panel"><div class="inline"><div class="field"><label for="newYear">Add school year</label><input class="input" id="newYear" placeholder="2027–2028"></div><button class="btn btn-primary" data-action="add-year">Add year</button></div></div>' +
-        "</div>";
+        "</div>" +
+        '<div class="card"><div class="card-head"><div><h2>Copy subjects between terms</h2><div class="hint">Copy subjects from one school year and term to another.</div></div></div>' +
+        '<div class="grid g4">' +
+        '<div class="field"><label for="copyTermFromYear">From school year</label><select class="input" id="copyTermFromYear">' + state.years.map(y => '<option value="' + esc(y.year) + '">' + esc(y.year) + '</option>').join("") + '</select></div>' +
+        '<div class="field"><label for="copyTermFromTerm">From term</label><select class="input" id="copyTermFromTerm">' + TERMS.map(t => '<option value="' + esc(t) + '">' + esc(termLabel(t)) + '</option>').join("") + '</select></div>' +
+        '<div class="field"><label for="copyTermToYear">To school year</label><select class="input" id="copyTermToYear">' + state.years.map(y => '<option value="' + esc(y.year) + '">' + esc(y.year) + '</option>').join("") + '</select></div>' +
+        '<div class="field"><label for="copyTermToTerm">To term</label><select class="input" id="copyTermToTerm">' + TERMS.map(t => '<option value="' + esc(t) + '">' + esc(termLabel(t)) + '</option>').join("") + '</select></div>' +
+        '</div>' +
+        '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px"><button class="btn btn-primary" data-action="copy-subjects-term">Copy subjects</button></div>' +
+        '</div>';
     }
 
     function teacherFiltered() {
@@ -1180,15 +1207,15 @@
         '<div class="card-head"><div><h2>Seven-Policy Validation</h2><div class="hint">Checks the active term ' + esc(termLabel(state.term)) + " against all ATLAS policies.</div></div>" +
         '<button class="btn btn-primary" data-action="validate">Validate Schedule</button> <button class="btn btn-ghost" data-action="auto-fix-conflicts">Auto-fix</button> <button class="btn btn-ghost" data-action="auto-fix-conflicts-normalize">Auto-fix (normalize terms)</button></div>' +
         (v ? '<div class="grid g4" style="margin-bottom:14px">' +
-          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Errors</div><div class="value" style="font-size:22px;color:var(--error)">' + esc(v.errors || 0) + "</div></div>" +
+          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Errors</div><div class="value" style="font-size:22px;color:var(--error)">' + esc((v.errors || 0) + (state.teacherConflicts || []).length) + "</div></div>" +
           '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Warnings</div><div class="value" style="font-size:22px;color:var(--warn)">' + esc(v.warnings || 0) + "</div></div>" +
           '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Info</div><div class="value" style="font-size:22px;color:var(--info)">' + esc(v.info || 0) + "</div></div>" +
-          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Conflicts</div><div class="value" style="font-size:22px">' + esc(v.totalConflicts || 0) + "</div></div></div>" +
+          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Conflicts</div><div class="value" style="font-size:22px">' + esc((v.totalConflicts || 0) + (state.teacherConflicts || []).length) + "</div></div></div>" +
           '<div class="badge-row" style="margin-bottom:14px">' + names.map((name, index) => {
             const ok = v.policyCompliance ? v.policyCompliance["policy" + (index + 1)] !== false : true;
             return '<div class="badge ' + (ok ? "ok" : "bad") + '"><div class="n">Policy ' + (index + 1) + '</div><div class="s">' + (ok ? "Valid" : "Invalid") + '</div><div class="tiny muted">' + name + "</div></div>";
           }).join("") + "</div>" +
-          ((v.conflictDetails || []).map(conflict => '<div class="conflict ' + String(conflict.severity || "info").toLowerCase() + '"><div class="desc">' + esc(conflict.description) + "</div>" +
+          (((v && v.conflictDetails) || []).concat(state.teacherConflicts || []).map(conflict => '<div class="conflict ' + String(conflict.severity || "info").toLowerCase() + '"><div class="desc">' + esc(conflict.description) + "</div>" +
             (conflict.suggestedSolution ? '<div class="fix">Suggestion: ' + esc(conflict.suggestedSolution) + "</div>" : "") + "</div>").join("") ||
             '<div class="empty">No policy conflicts for ' + esc(termLabel(state.term)) + ".</div>")
           : '<div class="empty">Run validation to check all seven policies.</div>') +
@@ -1847,6 +1874,7 @@
           "close-form": () => { state.openForm = null; state.editTeacherId = null; state.editSectionId = null; state.editSubjectId = null; render(); },
           "add-year": addYear,
           "copy-subjects": openCopySubjectsModal,
+          "copy-subjects-term": copySubjectsBetweenTerms,
           "dedupe-subjects": dedupeSubjects,
           "auto-fix-conflicts": autoFixConflicts,
           "auto-fix-conflicts-normalize": function(){ autoFixConflicts(true); },
@@ -1968,11 +1996,22 @@
         const res = await post("/admin/auto-fix", { workingTerm: state.term, normalizeTerms: !!normalizeTerms });
         setSave("saved");
         await loadData(true);
+        // Map remaining teacher scheduling conflicts returned by auto-fix so they
+        // show on the Schedule Conflicts page.
+        const rawTeacherConflicts = (res && Array.isArray(res.teacherConflicts)) ? res.teacherConflicts : [];
+        state.teacherConflicts = rawTeacherConflicts.map(item => ({
+          id: "tc-" + (item.subjectCode || "") + "-" + (item.sectionName || ""),
+          type: "ERROR",
+          severity: "ERROR",
+          description: (item.subjectCode || item.subjectName || "Subject") + " — " + (item.sectionName || "") + ": " + (item.reason || "Could not be placed"),
+          suggestedSolution: item.suggestion || ""
+        }));
         // Re-run validation to refresh the conflicts view
         let remaining = 0;
         try {
           state.validation = await post("/policies/validate", { subjects: state.subjects, workingTerm: state.term });
           remaining = (state.validation && state.validation.totalConflicts) || 0;
+          remaining += state.teacherConflicts.length;
         } catch (e) { /* ignore */ }
         toast("Auto-fix applied (timetable regenerated" + (normalizeTerms ? ", terms normalized" : "") + "). " + (res.fixed || 0) + " subject fix(es). " + remaining + " conflict(s) remain.");
         if (state.view !== "conflicts") state.view = "conflicts";
@@ -2211,6 +2250,7 @@
         state.schoolYear = result.activeSchoolYear;
         state.term = result.activeTerm;
         state.settings = Object.assign({}, state.settings || {}, { years: state.years, activeSchoolYear: state.schoolYear, activeTerm: state.term });
+        try { localStorage.setItem("atlas.years", JSON.stringify({ years: state.years, activeSchoolYear: state.schoolYear, activeTerm: state.term })); } catch (error) { /* storage unavailable */ }
         setSave("saved");
         toast(message || "School year saved");
       } catch (error) {
@@ -2223,6 +2263,22 @@
       syncTermInputs();
       await persistYears("Term dates saved");
       render();
+    }
+
+    async function copySubjectsBetweenTerms() {
+      const fromYear = formValue("copyTermFromYear");
+      const fromTerm = formValue("copyTermFromTerm");
+      const toYear = formValue("copyTermToYear");
+      const toTerm = formValue("copyTermToTerm");
+      if (!toTerm || !toYear) { toast("Choose a target term and school year", "warn"); return; }
+      if (fromTerm === toTerm && fromYear === toYear) { toast("Source and target must be different", "warn"); return; }
+      try {
+        const result = await post("/admin/copy-subjects", { fromTerm: fromTerm, fromSchoolYear: fromYear, toTerm: toTerm, toSchoolYear: toYear });
+        toast("Copied " + result.copied + " subject(s)" + (result.skipped ? " · " + result.skipped + " skipped" : ""));
+        await loadData(true);
+      } catch (error) {
+        toast("Copy failed: " + error.message, "error");
+      }
     }
 
     async function addYear() {

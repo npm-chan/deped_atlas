@@ -924,6 +924,63 @@ const app = {
       if (path === '/api/admin/copy-subjects' && method === 'POST') {
         try {
           const body = await request.json().catch(() => ({}))
+          // Term/year copy mode: copy subjects from one school year + term to another.
+          if (body.fromSchoolYear || body.fromTerm || body.toSchoolYear || body.toTerm) {
+            const fromTerm = storeText(body.fromTerm)
+            const fromSchoolYear = storeText(body.fromSchoolYear)
+            const toTerm = storeText(body.toTerm)
+            const toSchoolYear = storeText(body.toSchoolYear)
+            if (!toTerm || !toSchoolYear) {
+              return new Response(JSON.stringify({ error: 'Target term and school year are required' }), {
+                status: 400,
+                headers: { 'Content-Type': 'application/json', ...corsHeaders }
+              })
+            }
+            if (fromTerm === toTerm && fromSchoolYear === toSchoolYear) {
+              return new Response(JSON.stringify({ error: 'Source and target must be different' }), {
+                status: 400,
+                headers: { 'Content-Type': 'application/json', ...corsHeaders }
+              })
+            }
+            const allSubjects = dataStore.getSubjects()
+            const source = allSubjects.filter(subject =>
+              storeText(subject.term) === fromTerm &&
+              storeText(subject.schoolYear) === fromSchoolYear
+            )
+            const existing = new Set(allSubjects
+              .filter(subject => storeText(subject.term) === toTerm && storeText(subject.schoolYear) === toSchoolYear)
+              .map(subject => storeText(subject.code).toUpperCase()))
+            const stamp = Date.now()
+            let copied = 0
+            let skipped = 0
+            source.forEach((subject, index) => {
+              const code = storeText(subject.code).toUpperCase()
+              if (existing.has(code)) {
+                skipped += 1
+                return
+              }
+              existing.add(code)
+              dataStore.saveSubject({
+                ...subject,
+                id: 'subj-copy-' + stamp + '-' + index,
+                term: toTerm,
+                schoolYear: toSchoolYear,
+                status: subject.status || 'Active'
+              })
+              copied += 1
+            })
+            if (copied > 0) {
+              if (await persistAfterChange()) return persistConflictResponse()
+            }
+            return new Response(JSON.stringify({
+              success: true,
+              copied,
+              skipped,
+              total: source.length
+            }), {
+              headers: { 'Content-Type': 'application/json', ...corsHeaders }
+            })
+          }
           const fromGrade = Number(body.fromGrade)
           const termFilter = storeText(body.term)
           const toGrades = Array.from(new Set((Array.isArray(body.toGrades) ? body.toGrades : [])
@@ -1085,15 +1142,9 @@ const app = {
           const body = await request.json().catch(() => ({}))
           const workingTerm = storeText(body.workingTerm) || storeText(dataStore.meta && dataStore.meta.term) || '1st'
           const normalizeTerms = !!body.normalizeTerms
-          // Only regenerate timetables for grades that actually have
-          // missing Friday periods or missing HGP schedules.
-          const gradesWithIssues = gradesNeedingGeneration()
-          const regenerated = gradesWithIssues.size > 0
-          for (const g of gradesWithIssues) {
-            if (g >= 7 && g <= 12) {
-              try { await generateSchedule(workingTerm, g) } catch (e) { /* ignore */ }
-            }
-          }
+          // Regenerate timetables for all grades so teacher scheduling conflicts
+          // (unplaced subjects) are re-attempted and Friday/HGP issues fixed.
+          const { regenerated, teacherConflicts } = await regenerateTimetables(workingTerm)
           const subjects = dataStore.getSubjects()
           let fixed = 0
           subjects.forEach(subject => {
@@ -1177,7 +1228,7 @@ const app = {
           if (fixed > 0 || regenerated) {
             if (await persistAfterChange()) return persistConflictResponse()
           }
-          return new Response(JSON.stringify({ success: true, fixed, total: subjects.length }), {
+          return new Response(JSON.stringify({ success: true, fixed, total: subjects.length, teacherConflicts }), {
             headers: { 'Content-Type': 'application/json', ...corsHeaders }
           })
         } catch (error) {
@@ -2591,21 +2642,6 @@ function buildHgpEntries(schedules, gradeLevel) {
   return entries
 }
 
-function gradesNeedingGeneration() {
-  const grades = new Set()
-  dataStore.getSubjects().forEach(subject => {
-    if (subject.isFridayOnly) {
-      const fp = subject.periodAssignments && Array.isArray(subject.periodAssignments.Friday) ? subject.periodAssignments.Friday : []
-      if (fp.length === 0) grades.add(Number(subject.gradeLevel))
-    }
-  })
-  const existingHgp = new Set((dataStore.hgpSchedules || []).map(h => Number(h.gradeLevel)))
-  for (const g of [7, 8, 9, 10, 11, 12]) {
-    if (!existingHgp.has(g)) grades.add(g)
-  }
-  return grades
-}
-
 function applyGeneratedPeriods(schedules, gradeLevel) {
   schedules.forEach((record) => {
     const recDays = record.days || {}
@@ -2693,7 +2729,73 @@ function buildSubjectLists(allSubjects, gradeOrSection, programArg, subjectsByGr
   }
 }
 
+/** Scheduling helpers that operate on the mutable scheduling state (ctx). */
+function capacityOfTeacher(teacher) {
+  return Math.max(1, Number(teacher && teacher.weeklyHours) || 0)
+}
+function loadOfState(ctx, teacher) {
+  if (!teacher || !ctx || !ctx.teacherLoad) return 0
+  return ctx.teacherLoad.get(teacher.id) || 0
+}
+function isTeacherFreeState(ctx, teacher, days, period) {
+  if (!teacher) return true
+  return (days || []).every(day => !ctx.busy.has(teacher.id + '|' + day + '|' + period))
+}
+function isSectionFreeState(ctx, section, days, period) {
+  return (days || []).every(day => !ctx.sectionSlot.has(section.id + '|' + day + '|' + period))
+}
+function occupySlot(ctx, section, teacher, days, period) {
+  (days || []).forEach(day => {
+    ctx.sectionSlot.add(section.id + '|' + day + '|' + period)
+    if (teacher) {
+      ctx.busy.add(teacher.id + '|' + day + '|' + period)
+      ctx.teacherLoad.set(teacher.id, (ctx.teacherLoad.get(teacher.id) || 0) + 1)
+    }
+  })
+}
+function selectTeacher(ctx, section, subject, sectionIndex, subjectIndex) {
+  const teachers = ctx.teachers
+  const assignmentsByKey = ctx.assignmentsByKey
+  const teacherTeaches = ctx.teacherTeaches
+  const teacherCoversSection = ctx.teacherCoversSection
+  const explicitId = assignmentsByKey.get(section.id + '|' + subject.id)
+  const explicit = explicitId ? teachers.find(teacher => teacher.id === explicitId) : null
+  if (explicit) return explicit
+  const cachedId = ctx.subjectTeacherIds.get(subject.id)
+  const cached = cachedId ? teachers.find(teacher => teacher.id === cachedId) : null
+  if (cached && teacherTeaches(cached, section.grade) && teacherCoversSection(cached, section.id) &&
+    loadOfState(ctx, cached) < capacityOfTeacher(cached)) return cached
+  const inGrade = teachers.filter(teacher => teacherTeaches(teacher, section.grade) && teacherCoversSection(teacher, section.id))
+  const subjectArea = subjectAreaName(subject)
+  const byArea = inGrade.filter(teacher => areaMatches(teacher.learningArea, subjectArea))
+  const areaTeachers = teachers.filter(teacher => teacherCoversSection(teacher, section.id) && areaMatches(teacher.learningArea, subjectArea))
+  const pool = byArea.length ? byArea : areaTeachers.length ? areaTeachers : inGrade
+  if (!pool.length) return null
+  const open = pool.filter(teacher => loadOfState(ctx, teacher) < capacityOfTeacher(teacher))
+  const chosen = open.length
+    ? open.slice().sort((a, b) => loadOfState(ctx, a) - loadOfState(ctx, b))[0]
+    : pool[(sectionIndex + subjectIndex) % pool.length]
+  ctx.subjectTeacherIds.set(subject.id, chosen.id)
+  return chosen
+}
+
+async function regenerateTimetables(workingTerm) {
+  const teacherConflicts = []
+  let regenerated = false
+  for (let g = 7; g <= 12; g++) {
+    try {
+      const result = await generateSchedule(workingTerm, g)
+      regenerated = true
+      if (Array.isArray(result && result.conflicts)) {
+        teacherConflicts.push(...result.conflicts)
+      }
+    } catch (e) { /* ignore */ }
+  }
+  return { regenerated, teacherConflicts }
+}
+
 async function generateSchedule(workingTerm, gradeLevel) {
+let ctx = null
 // copies from the other terms land in Friday and fill extra periods.
 const allSubjects = (await dataStore.getSubjects())
   .filter(subject => !subject.term || String(subject.term) === String(workingTerm))
@@ -2738,41 +2840,14 @@ const subjectTeacherIds = new Map()
 const busy = new Set()
 const sectionSlot = new Set()
 const teacherLoad = new Map()
-const loadOf = teacher => teacherLoad.get(teacher.id) || 0
-const capacityOf = teacher => Math.max(1, Number(teacher.weeklyHours) || 0) || 40
-const teacherFor = (section, subject, sectionIndex, subjectIndex) => {
-  const explicitId = assignmentsByKey.get(section.id + '|' + subject.id)
-  const explicit = explicitId ? teachers.find(teacher => teacher.id === explicitId) : null
-  if (explicit) return explicit
-  const cachedId = subjectTeacherIds.get(subject.id)
-  const cached = cachedId ? teachers.find(teacher => teacher.id === cachedId) : null
-  if (cached && teacherTeaches(cached, section.grade) && teacherCoversSection(cached, section.id) &&
-    loadOf(cached) < capacityOf(cached)) return cached
-  const inGrade = teachers.filter(teacher => teacherTeaches(teacher, section.grade) && teacherCoversSection(teacher, section.id))
-  const subjectArea = subjectAreaName(subject)
-  const byArea = inGrade.filter(teacher => areaMatches(teacher.learningArea, subjectArea))
-  const areaTeachers = teachers.filter(teacher => teacherCoversSection(teacher, section.id) && areaMatches(teacher.learningArea, subjectArea))
-  const pool = byArea.length ? byArea : areaTeachers.length ? areaTeachers : inGrade
-  if (!pool.length) return null
-  const open = pool.filter(teacher => loadOf(teacher) < capacityOf(teacher))
-  const chosen = open.length
-    ? open.slice().sort((a, b) => loadOf(a) - loadOf(b))[0]
-    : pool[(sectionIndex + subjectIndex) % pool.length]
-  subjectTeacherIds.set(subject.id, chosen.id)
-  return chosen
-}
+const loadOf = teacher => loadOfState(ctx, teacher)
+const teacherFor = (section, subject, sectionIndex, subjectIndex) => selectTeacher(ctx, section, subject, sectionIndex, subjectIndex)
 
-const isTeacherFree = (teacher, days, period) => !teacher || days.every(day => !busy.has(teacher.id + '|' + day + '|' + period))
-const isSectionFree = (section, days, period) => days.every(day => !sectionSlot.has(section.id + '|' + day + '|' + period))
-const occupy = (section, teacher, days, period) => {
-  days.forEach(day => {
-    sectionSlot.add(section.id + '|' + day + '|' + period)
-    if (teacher) {
-      busy.add(teacher.id + '|' + day + '|' + period)
-      teacherLoad.set(teacher.id, loadOf(teacher) + 1)
-    }
-  })
-}
+const isTeacherFree = (teacher, days, period) => isTeacherFreeState(ctx, teacher, days, period)
+
+const isSectionFree = (section, days, period) => isSectionFreeState(ctx, section, days, period)
+const occupy = (section, teacher, days, period) => occupySlot(ctx, section, teacher, days, period)
+
 
 const schedules = new Map()
 const unplacedByGrade = new Map()
@@ -2784,6 +2859,10 @@ const addUnplaced = (grade, detail) => {
   if (detail) unplacedDetails.push({ grade: Number(grade), sectionId: detail.sectionId, sectionName: detail.sectionName, subjectCode: detail.subjectCode, subjectName: detail.subjectName, reason: detail.reason, suggestion: detail.suggestion })
 }
 const sectionIndexByGrade = new Map()
+ctx = {
+  busy, sectionSlot, teacherLoad, subjectTeacherIds,
+  teachers, assignmentsByKey, teacherTeaches, teacherCoversSection
+}
 // Build every grade in one pass so a teacher who handles more than one
 // grade level is never booked in two sections at the same period.
 const orderedSections = sections.slice().sort((a, b) =>
@@ -2817,7 +2896,7 @@ orderedSections.forEach(section => {
   const fullCount = splitMode ? 6 : schedulableSubjects.length
   const subjectTeachers = schedulableSubjects.map((subject, subjectIndex) => teacherFor(section, subject, sectionIndex, subjectIndex))
   const fridayOverflow = []
-  const fullPeriods = staggerAssignment(section, subjectTeachers.slice(0, fullCount), sectionIndex, busy, CORE_DAYS, splitMode ? fullCount : CORE_PERIODS)
+  const fullPeriods = staggerAssignment(ctx, section, subjectTeachers.slice(0, fullCount), sectionIndex, CORE_DAYS, splitMode ? fullCount : CORE_PERIODS)
   const corePeriods = schedulableSubjects.map((_, index) => index < fullCount ? (fullPeriods[index] || null) : null)
   if (!corePeriods.includes(1)) {
     for (let index = 0; index < fullCount; index++) {
@@ -3181,7 +3260,8 @@ function periodPermutations(count, pool) {
   return results
 }
 
-function staggerAssignment(section, teacherList, sectionIndex, busy, days, pool) {
+function staggerAssignment(ctx, section, teacherList, sectionIndex, days, pool) {
+  const busy = ctx.busy
   const count = teacherList.length
   if (!count) return []
   const isFree = (teacher, period) => !teacher || days.every(day => !busy.has(teacher.id + '|' + day + '|' + period))
@@ -3351,6 +3431,148 @@ async function listMembers(env) {
   }
 }
 
-// Cloudflare needs a handler object as the default export, not a bare function.
-export default { fetch: (request, env) => app.fetch(request, env) }
-export { app, dataStore }
+function repairTeacherGroups(source, workingTerm) {
+  const schedules = Array.isArray(source && source.schedules) ? source.schedules : []
+  const working = schedules.filter(item => item && String(item.term) === String(workingTerm))
+  const repairedChanges = []
+  const moves = []
+  let repaired = 0
+
+  if (!working.length) {
+    return { repaired: 0, changes: [], moves: [] }
+  }
+
+  const DAY_ORDER = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+  const daySet = new Set()
+  working.forEach(sched => {
+    if (sched && sched.days && typeof sched.days === 'object') {
+      Object.keys(sched.days).forEach(day => daySet.add(day))
+    }
+  })
+  const days = [...daySet].sort((a, b) => {
+    const ia = DAY_ORDER.indexOf(a)
+    const ib = DAY_ORDER.indexOf(b)
+    const va = ia === -1 ? 99 : ia
+    const vb = ib === -1 ? 99 : ib
+    if (va !== vb) return va - vb
+    return String(a).localeCompare(String(b))
+  })
+  if (!days.length) {
+    days.push('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday')
+  }
+
+  let maxPeriod = 1
+  working.forEach(sched => {
+    days.forEach(day => {
+      const list = sched && sched.days && Array.isArray(sched.days[day]) ? sched.days[day] : []
+      list.forEach(entry => {
+        const period = Number(entry && entry.period)
+        if (!Number.isNaN(period) && period > maxPeriod) maxPeriod = period
+      })
+    })
+  })
+  const periodLimit = Math.max(maxPeriod + 3, 8)
+
+  working.forEach(sched => {
+    if (!sched.days || typeof sched.days !== 'object') sched.days = {}
+    days.forEach(day => {
+      if (!Array.isArray(sched.days[day])) sched.days[day] = sched.days[day] ? [sched.days[day]] : []
+    })
+    const subjectPositions = new Map()
+    days.forEach(day => {
+      const list = Array.isArray(sched.days[day]) ? sched.days[day] : []
+      list.forEach((entry, index) => {
+        if (!entry || !entry.subjectId) return
+        if (!subjectPositions.has(entry.subjectId)) subjectPositions.set(entry.subjectId, [])
+        subjectPositions.get(entry.subjectId).push({ day, index })
+      })
+    })
+    for (const [subjectId, positions] of subjectPositions) {
+      positions.sort((a, b) => {
+        const da = days.indexOf(a.day)
+        const db = days.indexOf(b.day)
+        if (da !== db) return da - db
+        return a.index - b.index
+      })
+      const teacherIds = positions
+        .map(pos => sched.days[pos.day][pos.index] && sched.days[pos.day][pos.index].teacherId)
+        .filter(Boolean)
+      const distinct = new Set(teacherIds)
+      if (distinct.size > 1) {
+        repaired += 1
+        repairedChanges.push('Unified teacher for subject ' + subjectId + ' in section ' + (sched.sectionId || ''))
+        const target = teacherIds.length ? teacherIds[0] : null
+        if (target) {
+          positions.forEach(pos => {
+            if (sched.days[pos.day][pos.index]) sched.days[pos.day][pos.index].teacherId = target
+          })
+        }
+      }
+    }
+  })
+
+  const schedOrder = new Map(working.map((sched, index) => [sched, index]))
+  const allEntries = []
+  working.forEach(sched => {
+    days.forEach(day => {
+      const list = Array.isArray(sched.days[day]) ? sched.days[day] : []
+      list.forEach((entry, index) => {
+        if (entry && entry.teacherId) allEntries.push({ sched, day, index, entry })
+      })
+    })
+  })
+
+  const slotMap = new Map()
+  allEntries.forEach(loc => {
+    const key = loc.entry.teacherId + '|' + loc.day + '|' + loc.entry.period
+    if (!slotMap.has(key)) slotMap.set(key, [])
+    slotMap.get(key).push(loc)
+  })
+
+  const toMove = []
+  for (const locs of slotMap.values()) {
+    if (locs.length <= 1) continue
+    const sorted = locs.slice().sort((a, b) => schedOrder.get(a.sched) - schedOrder.get(b.sched))
+    for (let i = 1; i < sorted.length; i++) toMove.push(sorted[i])
+  }
+
+  toMove.forEach(loc => {
+    const sched = loc.sched
+    const entry = loc.entry
+    const fromDay = loc.day
+    const fromPeriod = entry.period
+    const list = Array.isArray(sched.days[fromDay]) ? sched.days[fromDay] : []
+    const idx = list.indexOf(entry)
+    if (idx !== -1) list.splice(idx, 1)
+
+    let moved = false
+    outer: for (const day of days) {
+      for (let p = 1; p <= periodLimit; p++) {
+        const targetList = Array.isArray(sched.days[day]) ? sched.days[day] : (sched.days[day] = [])
+        if (targetList.some(item => item && item.period === p)) continue
+        let teacherBusy = false
+        working.forEach(other => {
+          const otherList = other && other.days && Array.isArray(other.days[day]) ? other.days[day] : []
+          if (otherList.some(item => item && item.teacherId === entry.teacherId && item.period === p)) teacherBusy = true
+        })
+        if (teacherBusy) continue
+        entry.period = p
+        targetList.push(entry)
+        moves.push({ from: { day: fromDay, period: fromPeriod }, to: { day, period: p } })
+        moved = true
+        break outer
+      }
+    }
+
+    if (!moved) {
+      const originalList = Array.isArray(sched.days[fromDay]) ? sched.days[fromDay] : (sched.days[fromDay] = [])
+      entry.period = fromPeriod
+      originalList.push(entry)
+    }
+  })
+
+  return { repaired, changes: repairedChanges, moves }
+}
+
+
+export { app, dataStore, repairTeacherGroups }
