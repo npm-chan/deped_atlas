@@ -627,6 +627,41 @@ var app = {
             unassigned: countUnassigned(days),
             unplaced: unplacedByGrade.get(Number(gradeLevel)) || 0
           };
+          try {
+            schedules.forEach((record) => {
+              const recDays = record.days || {};
+              Object.keys(recDays).forEach((day) => {
+                (recDays[day] || []).forEach((entry) => {
+                  const subject = entry && entry.subject;
+                  if (!subject) return;
+                  if (!subject.periodAssignments) subject.periodAssignments = {};
+                  const list = Array.isArray(subject.periodAssignments[day]) ? subject.periodAssignments[day].slice() : [];
+                  if (!list.includes(entry.period)) list.push(entry.period);
+                  subject.periodAssignments[day] = list.sort((a, b) => a - b);
+                });
+              });
+            });
+            const hgpPlaced = [];
+            const hgpSeen = /* @__PURE__ */ new Set();
+            schedules.forEach((record) => {
+              const recDays = record.days || {};
+              Object.keys(recDays).forEach((day) => {
+                (recDays[day] || []).forEach((entry) => {
+                  if (entry && entry.subject && entry.subject.isHGP && !hgpSeen.has(Number(gradeLevel))) {
+                    hgpSeen.add(Number(gradeLevel));
+                    hgpPlaced.push({ gradeLevel: Number(gradeLevel), day: "Friday", period: Math.max(1, Number(gradeLevel) - 6), duration: 1 });
+                  }
+                });
+              });
+            });
+            if (hgpPlaced.length) {
+              if (!Array.isArray(dataStore.hgpSchedules)) dataStore.hgpSchedules = [];
+              dataStore.hgpSchedules = dataStore.hgpSchedules.filter((h) => Number(h.gradeLevel) !== Number(gradeLevel));
+              dataStore.hgpSchedules.push(...hgpPlaced);
+            }
+            await persistAfterChange();
+          } catch (e) {
+          }
           return new Response(JSON.stringify({
             success: true,
             schedule: {
@@ -1431,7 +1466,29 @@ var app = {
               subject.type = nextType;
               fixed += 1;
             }
+            if (subject.isFridayOnly) {
+              if (!subject.periodAssignments || !Array.isArray(subject.periodAssignments.Friday) || subject.periodAssignments.Friday.length === 0) {
+                subject.periodAssignments = subject.periodAssignments || {};
+                subject.periodAssignments.Friday = [1, 2];
+                fixed += 1;
+              }
+            }
           });
+          const existingHgpGrades = new Set((dataStore.hgpSchedules || []).map((h) => Number(h.gradeLevel)));
+          for (const g of [7, 8, 9, 10, 11, 12]) {
+            if (!existingHgpGrades.has(g)) {
+              if (!Array.isArray(dataStore.hgpSchedules)) dataStore.hgpSchedules = [];
+              dataStore.hgpSchedules.push({ gradeLevel: g, day: "Friday", period: Math.max(1, g - 6), duration: 1 });
+              fixed += 1;
+            }
+          }
+          const hgpPeriods = new Set((dataStore.hgpSchedules || []).map((h) => h.period));
+          if ((dataStore.hgpSchedules || []).length > 1 && hgpPeriods.size === 1) {
+            (dataStore.hgpSchedules || []).forEach((h) => {
+              h.period = Math.max(1, Number(h.gradeLevel) - 6);
+            });
+            fixed += 1;
+          }
           if (fixed > 0) {
             if (await persistAfterChange()) return persistConflictResponse();
           }
