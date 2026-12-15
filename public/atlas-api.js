@@ -21,7 +21,7 @@ var app = {
       if (env && env.DB && path.startsWith("/api/")) {
         await loadWorkspace(env);
       }
-      const persistAfterChange = async () => {
+      const persistAfterChange2 = async () => {
         if (!env || !env.DB) return false;
         let actor = "Workspace";
         if (currentUser && currentUser.name) {
@@ -172,7 +172,7 @@ var app = {
           }
           if (validationResult.valid) {
             await integration.saveSubject(newS);
-            if (await persistAfterChange()) return persistConflictResponse();
+            if (await persistAfterChange2()) return persistConflictResponse();
             return new Response(JSON.stringify({
               success: true,
               message: "Subject saved successfully",
@@ -200,7 +200,7 @@ var app = {
         const subjectId = path.replace("/api/subjects/", "");
         try {
           await integration.deleteSubject(subjectId);
-          if (await persistAfterChange()) return persistConflictResponse();
+          if (await persistAfterChange2()) return persistConflictResponse();
           return new Response(JSON.stringify({
             success: true,
             message: "Subject deleted successfully"
@@ -218,10 +218,7 @@ var app = {
         try {
           const requested = await request.json().catch(() => ({}));
           const workingTerm = requested.workingTerm || "1st";
-          const allSubjects = (await integration.getSubjects()).filter((subject) => !subject.term || String(subject.term) === String(workingTerm));
-          const teachers = await integration.getTeachers();
-          const sections = await integration.getSections();
-          const assignments = integration.getAssignments ? await integration.getAssignments() : [];
+          const sections = dataStore.getSections();
           const requestedSection = requested.sectionId ? sections.find((section) => section.id === requested.sectionId) : null;
           const gradeLevel = Number(requested.gradeLevel || requestedSection && requestedSection.grade) || null;
           if (!gradeLevel) {
@@ -230,482 +227,14 @@ var app = {
               headers: { "Content-Type": "application/json", ...corsHeaders }
             });
           }
-          const gradeSections = sections.filter((section) => Number(section.grade) === gradeLevel);
-          const targetSection = requestedSection || gradeSections[0] || null;
-          const subjectsByGrade = /* @__PURE__ */ new Map();
-          const isSpecialProgramSection = (program) => program === "RFS" || program === "ESPS/STEP";
-          const isSpecialProgramSubject = (subject) => {
-            if (!subject || subject.isHGP) return false;
-            if ((subject.program || "Regular") === "Special Program") return true;
-            const grade = Number(subject.gradeLevel);
-            const isJHS = subject.schoolLevel === "JHS" || grade >= 7 && grade <= 10;
-            if (!isJHS) return false;
-            return /research|rfs/i.test(String((subject.name || "") + " " + (subject.code || "")));
-          };
-          const isResearchSubject = (subject) => /research|rfs/i.test(String(subject && subject.name || "") + " " + String(subject && subject.code || ""));
-          const subjectAppliesToSection = (subject, program) => {
-            if (isSpecialProgramSection(program)) return true;
-            if (isSpecialProgramSubject(subject)) return false;
-            return true;
-          };
-          const isElectiveSubject = (subject) => /^elective/i.test(String(subject && subject.type || ""));
-          const sectionElectiveCodes = (section) => {
-            const codes = section && (section.electiveCodes || section.elective_codes || section.electives);
-            return new Set((Array.isArray(codes) ? codes : []).map((code) => String(code || "").trim().toUpperCase()).filter(Boolean));
-          };
-          const listsFor = (gradeOrSection, programArg) => {
-            const section = gradeOrSection && typeof gradeOrSection === "object" && gradeOrSection.grade != null ? gradeOrSection : null;
-            const grade = section ? section.grade : gradeOrSection;
-            const program = section ? section.program || "Regular" : programArg || "Regular";
-            const key = Number(grade) + "|" + (program || "Regular");
-            if (!subjectsByGrade.has(key)) {
-              const seenCodes = /* @__PURE__ */ new Set();
-              const gradeSubjects = allSubjects.filter(
-                (subject) => (Number(subject.gradeLevel) === Number(grade) || Number(subject.hgpGradeLevel) === Number(grade)) && subjectAppliesToSection(subject, program)
-              ).filter((subject) => {
-                const dedupeKey = String(subject.code || subject.name || "").trim().toUpperCase() + "|" + String(subject.program || "Regular");
-                if (!dedupeKey || seenCodes.has(dedupeKey)) return false;
-                seenCodes.add(dedupeKey);
-                return true;
-              });
-              const lists = {
-                core: gradeSubjects.filter((subject) => !subject.isFridayOnly && !subject.isHGP),
-                friday: gradeSubjects.filter((subject) => subject.isFridayOnly && !subject.isHGP),
-                hgp: gradeSubjects.filter((subject) => subject.isHGP)
-              };
-              subjectsByGrade.set(key, lists);
-            }
-            const base = subjectsByGrade.get(key);
-            const codes = sectionElectiveCodes(section);
-            const filterElectives = (list) => (list || []).filter((subject) => {
-              if (!isElectiveSubject(subject)) return true;
-              if (!section) return true;
-              if (codes.size === 0) return false;
-              return codes.has(String(subject.code || "").trim().toUpperCase());
-            });
-            return {
-              core: filterElectives(base.core),
-              friday: filterElectives(base.friday),
-              hgp: base.hgp
-            };
-          };
-          const targetSubjects = listsFor(targetSection || gradeLevel, targetSection && targetSection.program);
-          if (!targetSubjects.core.length && !targetSubjects.friday.length && !targetSubjects.hgp.length) {
-            return new Response(JSON.stringify({ error: "No subjects found for Grade " + gradeLevel }), {
-              status: 400,
+          const result = await generateSchedule(workingTerm, gradeLevel);
+          if (result && result.error) {
+            return new Response(JSON.stringify({ error: result.error }), {
+              status: result.status || 400,
               headers: { "Content-Type": "application/json", ...corsHeaders }
             });
           }
-          const adminSettings = settingsStore.get();
-          const bellConfig = buildConfiguredBell(adminSettings, gradeLevel, targetSection && targetSection.shift, targetSection && targetSection.program);
-          const bellSchedule = bellConfig.rows;
-          const fridayBell = buildFridayBell(adminSettings, targetSection && targetSection.program);
-          const gradeStart = bellConfig.start;
-          const assignmentsByKey = new Map(assignments.map((item) => [item.sectionId + "|" + item.subjectId, item.teacherId]));
-          const CORE_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday"];
-          const FRIDAY_SLOTS = [1, 2, 4, 5];
-          const CORE_PERIODS = 7;
-          const FRIDAY_PERIODS = fridayBell.reduce((max, row) => Math.max(max, Number(row.period) || 0), 0) || CORE_PERIODS;
-          const teacherTeaches = (teacher, grade) => {
-            const grades = (teacher.gradeLevels || []).map(Number);
-            return grades.length === 0 || grades.includes(Number(grade));
-          };
-          const teacherCoversSection = (teacher, sectionId) => {
-            const ids = (teacher.sectionIds || []).map(String);
-            return ids.length === 0 || ids.includes(String(sectionId));
-          };
-          const subjectTeacherIds = /* @__PURE__ */ new Map();
-          const busy = /* @__PURE__ */ new Set();
-          const sectionSlot = /* @__PURE__ */ new Set();
-          const teacherLoad = /* @__PURE__ */ new Map();
-          const loadOf = (teacher) => teacherLoad.get(teacher.id) || 0;
-          const capacityOf = (teacher) => Math.max(1, Number(teacher.weeklyHours) || 0) || 40;
-          const teacherFor = (section, subject, sectionIndex, subjectIndex) => {
-            const explicitId = assignmentsByKey.get(section.id + "|" + subject.id);
-            const explicit = explicitId ? teachers.find((teacher) => teacher.id === explicitId) : null;
-            if (explicit) return explicit;
-            const cachedId = subjectTeacherIds.get(subject.id);
-            const cached = cachedId ? teachers.find((teacher) => teacher.id === cachedId) : null;
-            if (cached && teacherTeaches(cached, section.grade) && teacherCoversSection(cached, section.id) && loadOf(cached) < capacityOf(cached)) return cached;
-            const inGrade = teachers.filter((teacher) => teacherTeaches(teacher, section.grade) && teacherCoversSection(teacher, section.id));
-            const subjectArea = subjectAreaName(subject);
-            const byArea = inGrade.filter((teacher) => areaMatches(teacher.learningArea, subjectArea));
-            const areaTeachers = teachers.filter((teacher) => teacherCoversSection(teacher, section.id) && areaMatches(teacher.learningArea, subjectArea));
-            const pool = byArea.length ? byArea : areaTeachers.length ? areaTeachers : inGrade;
-            if (!pool.length) return null;
-            const open = pool.filter((teacher) => loadOf(teacher) < capacityOf(teacher));
-            const chosen = open.length ? open.slice().sort((a, b) => loadOf(a) - loadOf(b))[0] : pool[(sectionIndex + subjectIndex) % pool.length];
-            subjectTeacherIds.set(subject.id, chosen.id);
-            return chosen;
-          };
-          const isTeacherFree = (teacher, days2, period) => !teacher || days2.every((day) => !busy.has(teacher.id + "|" + day + "|" + period));
-          const isSectionFree = (section, days2, period) => days2.every((day) => !sectionSlot.has(section.id + "|" + day + "|" + period));
-          const occupy = (section, teacher, days2, period) => {
-            days2.forEach((day) => {
-              sectionSlot.add(section.id + "|" + day + "|" + period);
-              if (teacher) {
-                busy.add(teacher.id + "|" + day + "|" + period);
-                teacherLoad.set(teacher.id, loadOf(teacher) + 1);
-              }
-            });
-          };
-          const schedules = /* @__PURE__ */ new Map();
-          const unplacedByGrade = /* @__PURE__ */ new Map();
-          const unplacedBySection = /* @__PURE__ */ new Map();
-          const unplacedDetails = [];
-          const addUnplaced = (grade, detail) => {
-            unplacedByGrade.set(Number(grade), (unplacedByGrade.get(Number(grade)) || 0) + 1);
-            if (detail && detail.sectionId) unplacedBySection.set(detail.sectionId, (unplacedBySection.get(detail.sectionId) || 0) + 1);
-            if (detail) unplacedDetails.push({ grade: Number(grade), sectionId: detail.sectionId, sectionName: detail.sectionName, subjectCode: detail.subjectCode, subjectName: detail.subjectName, reason: detail.reason, suggestion: detail.suggestion });
-          };
-          const sectionIndexByGrade = /* @__PURE__ */ new Map();
-          const orderedSections = sections.slice().sort(
-            (a, b) => Number(a.grade) - Number(b.grade) || String(a.name).localeCompare(String(b.name))
-          );
-          orderedSections.forEach((section) => {
-            const lists = listsFor(section);
-            if (!lists.core.length && !lists.friday.length && !lists.hgp.length) return;
-            const coreSubjects = lists.core;
-            const fridaySubjects = lists.friday;
-            const hgpSubjects = lists.hgp;
-            const sectionIndex = sectionIndexByGrade.get(Number(section.grade)) || 0;
-            sectionIndexByGrade.set(Number(section.grade), sectionIndex + 1);
-            const days2 = { Monday: [], Tuesday: [], Wednesday: [], Thursday: [], Friday: [] };
-            schedules.set(section.id, { section, days: days2 });
-            const researchShared = [];
-            const schedulableSubjects = coreSubjects.filter((subject) => {
-              if (isSpecialProgramSection(section.program) && isResearchSubject(subject)) {
-                researchShared.push({ subject, teacher: null });
-                return false;
-              }
-              return true;
-            });
-            const splitMode = schedulableSubjects.length === 8;
-            const fullCount = splitMode ? 6 : schedulableSubjects.length;
-            const subjectTeachers = schedulableSubjects.map((subject, subjectIndex) => teacherFor(section, subject, sectionIndex, subjectIndex));
-            const fridayOverflow = [];
-            const fullPeriods = staggerAssignment(section, subjectTeachers.slice(0, fullCount), sectionIndex, busy, CORE_DAYS, splitMode ? fullCount : CORE_PERIODS);
-            const corePeriods = schedulableSubjects.map((_, index) => index < fullCount ? fullPeriods[index] || null : null);
-            if (!corePeriods.includes(1)) {
-              for (let index = 0; index < fullCount; index++) {
-                const oldPeriod = corePeriods[index];
-                if (!oldPeriod || oldPeriod === 1) continue;
-                const alternative = teachers.find(
-                  (teacher) => teacherTeaches(teacher, section.grade) && teacherCoversSection(teacher, section.id) && areaMatches(teacher.learningArea, subjectAreaName(coreSubjects[index])) && !subjectTeachers.some((chosen) => chosen && chosen.id === teacher.id) && CORE_DAYS.every((day) => !busy.has(teacher.id + "|" + day + "|1"))
-                );
-                if (!alternative) continue;
-                const oldTeacher = subjectTeachers[index];
-                if (oldTeacher) CORE_DAYS.forEach((day) => {
-                  busy.delete(oldTeacher.id + "|" + day + "|" + oldPeriod);
-                  teacherLoad.set(oldTeacher.id, Math.max(0, loadOf(oldTeacher) - 1));
-                });
-                subjectTeachers[index] = alternative;
-                CORE_DAYS.forEach((day) => {
-                  busy.add(alternative.id + "|" + day + "|1");
-                  teacherLoad.set(alternative.id, loadOf(alternative) + 1);
-                });
-                corePeriods[index] = 1;
-                break;
-              }
-            }
-            const splitPair = splitMode ? schedulableSubjects.slice(fullCount) : [];
-            if (splitPair.length === 2 && Math.random() < 0.5) splitPair.reverse();
-            const fridayPairs = Math.random() < 0.5 ? [[1, 2], [3, 4]] : [[3, 4], [1, 2]];
-            const splitPlan = new Map(splitPair.map((subject, index) => [subject.id, {
-              coreDays: index === 0 ? ["Monday", "Tuesday"] : ["Wednesday", "Thursday"],
-              fridayPair: fridayPairs[index]
-            }]));
-            schedulableSubjects.forEach((subject, subjectIndex) => {
-              const subjectMeetingCount = Math.min(4, Math.max(1, Number(subject.weeklyMeetings) || 4));
-              const subjectDays = splitMode && subjectIndex >= fullCount ? ["Monday", "Tuesday"] : CORE_DAYS.slice(0, subjectMeetingCount);
-              if (splitMode && subjectIndex >= fullCount) {
-                const plan = splitPlan.get(subject.id) || { coreDays: ["Monday", "Tuesday"], fridayPair: [1, 2] };
-                const coreDays = plan.coreDays;
-                let teacher2 = subjectTeachers[subjectIndex];
-                const period2 = 7;
-                const areaName = subjectAreaName(subject);
-                if (!(isSectionFree(section, coreDays, period2) && isTeacherFree(teacher2, coreDays, period2))) {
-                  const candidates = teachers.filter((item) => teacherCoversSection(item, section.id) && teacherTeaches(item, section.grade) && isTeacherFree(item, coreDays, period2)).sort((a, b) => (areaMatches(b.learningArea, areaName) ? 1 : 0) - (areaMatches(a.learningArea, areaName) ? 1 : 0) || loadOf(a) - loadOf(b));
-                  if (candidates.length) {
-                    teacher2 = candidates[0];
-                    subjectTeachers[subjectIndex] = teacher2;
-                  }
-                }
-                if (isSectionFree(section, coreDays, period2) && isTeacherFree(teacher2, coreDays, period2)) {
-                  occupy(section, teacher2, coreDays, period2);
-                  coreDays.forEach((day) => days2[day].push({ period: period2, subject, teacher: teacher2 }));
-                } else {
-                  addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "No free period 7 for split subject", suggestion: "Free period 7 or reduce subjects" });
-                }
-                const meetings = Number(subject.weeklyMeetings) || 4;
-                const fridayNeeded = Math.max(2, meetings - coreDays.length);
-                const picks = [];
-                const pairFits = (pair) => pair.every((p) => p <= FRIDAY_PERIODS && isSectionFree(section, ["Friday"], p) && isTeacherFree(teacher2, ["Friday"], p));
-                const alternate = plan.fridayPair[0] === 1 ? [3, 4] : [1, 2];
-                if (pairFits(plan.fridayPair)) picks.push(...plan.fridayPair);
-                else if (pairFits(alternate)) picks.push(...alternate);
-                for (let p = 1; p <= FRIDAY_PERIODS && picks.length < fridayNeeded; p++) {
-                  if (picks.includes(p)) continue;
-                  if (isSectionFree(section, ["Friday"], p) && isTeacherFree(teacher2, ["Friday"], p)) picks.push(p);
-                }
-                picks.sort((a, b) => a - b).forEach((p) => {
-                  occupy(section, teacher2, ["Friday"], p);
-                  days2.Friday.push({ period: p, subject, teacher: teacher2 });
-                });
-                if (picks.length < fridayNeeded) {
-                  addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "Not enough free Friday periods for split subject", suggestion: "Free a Friday period" });
-                }
-                return;
-              }
-              let teacher = subjectTeachers[subjectIndex];
-              let period = corePeriods[subjectIndex];
-              if (!period) {
-                const areaName = subjectAreaName(subject);
-                const takenPeriods = new Set(corePeriods.filter(Boolean));
-                const candidates = teachers.filter((item) => teacherCoversSection(item, section.id) && teacherTeaches(item, section.grade)).sort((a, b) => (areaMatches(b.learningArea, areaName) ? 1 : 0) - (areaMatches(a.learningArea, areaName) ? 1 : 0) || loadOf(a) - loadOf(b));
-                for (const item of candidates) {
-                  for (let candidate = 1; candidate <= CORE_PERIODS; candidate++) {
-                    if (takenPeriods.has(candidate) || !isSectionFree(section, subjectDays, candidate) || !isTeacherFree(item, subjectDays, candidate)) continue;
-                    teacher = item;
-                    period = candidate;
-                    subjectTeachers[subjectIndex] = item;
-                    corePeriods[subjectIndex] = candidate;
-                    break;
-                  }
-                  if (period) break;
-                }
-              }
-              if (!period) {
-                fridayOverflow.push({ subject, teacher });
-                return;
-              }
-              occupy(section, teacher, subjectDays, period);
-              subjectDays.forEach((day) => days2[day].push({ period, subject, teacher }));
-            });
-            fridaySubjects.forEach((subject, subjectIndex) => {
-              const explicitId = assignmentsByKey.get(section.id + "|" + subject.id);
-              const explicitTeacher = explicitId ? teachers.find((teacher2) => teacher2.id === explicitId) : null;
-              const areaPool = teachers.filter((teacher2) => teacherCoversSection(teacher2, section.id) && areaMatches(teacher2.learningArea, subjectAreaName(subject)));
-              const teacher = explicitTeacher || (areaPool.length ? areaPool[(sectionIndex + subjectIndex) % areaPool.length] : teacherFor(section, subject, sectionIndex, subjectIndex));
-              const meetings = Math.max(2, Number(subject.weeklyMeetings) || 2);
-              const offset = sectionIndex % FRIDAY_SLOTS.length;
-              const rotation = FRIDAY_SLOTS.slice(offset).concat(FRIDAY_SLOTS.slice(0, offset));
-              const picks = [];
-              for (let i = 0; i < rotation.length && picks.length < meetings; i += 2) {
-                const first = rotation[i];
-                const second = rotation[i + 1];
-                const fits = second && !picks.includes(first) && !picks.includes(second) && isSectionFree(section, ["Friday"], first) && isSectionFree(section, ["Friday"], second) && isTeacherFree(teacher, ["Friday"], first) && isTeacherFree(teacher, ["Friday"], second);
-                if (fits) picks.push(first, second);
-              }
-              for (let period = 1; period <= FRIDAY_PERIODS && picks.length < meetings; period++) {
-                if (picks.includes(period)) continue;
-                if (isSectionFree(section, ["Friday"], period) && isTeacherFree(teacher, ["Friday"], period)) picks.push(period);
-              }
-              if (picks.length < meetings) addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "Not enough free Friday periods for " + meetings + " meetings", suggestion: "Free a Friday period or reduce weekly meetings" });
-              picks.sort((a, b) => a - b).forEach((period) => {
-                occupy(section, teacher, ["Friday"], period);
-                days2.Friday.push({ period, subject, teacher });
-              });
-            });
-            fridayOverflow.forEach((item) => {
-              const areaName = subjectAreaName(item.subject);
-              let teacher = item.teacher;
-              let period = null;
-              for (let candidate = 1; candidate <= FRIDAY_PERIODS; candidate++) {
-                if (isSectionFree(section, ["Friday"], candidate) && isTeacherFree(teacher, ["Friday"], candidate)) {
-                  period = candidate;
-                  break;
-                }
-              }
-              if (!period) {
-                for (let candidate = 1; candidate <= FRIDAY_PERIODS && !period; candidate++) {
-                  if (!isSectionFree(section, ["Friday"], candidate)) continue;
-                  const candidatePool = teachers.filter((other) => teacherCoversSection(other, section.id) && teacherTeaches(other, section.grade) && isTeacherFree(other, ["Friday"], candidate));
-                  const backup = candidatePool.sort((a, b) => (areaMatches(b.learningArea, areaName) ? 1 : 0) - (areaMatches(a.learningArea, areaName) ? 1 : 0) || loadOf(a) - loadOf(b))[0];
-                  if (backup) {
-                    period = candidate;
-                    teacher = backup;
-                  }
-                }
-              }
-              if (!period) {
-                addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: item.subject.code, subjectName: item.subject.name, reason: "No free Friday period for overflow subject", suggestion: "Assign a backup teacher or free a Friday slot" });
-                return;
-              }
-              occupy(section, teacher, ["Friday"], period);
-              days2.Friday.push({ period, subject: item.subject, teacher });
-            });
-            researchShared.forEach((item) => {
-              const subject = item.subject;
-              const areaName = subjectAreaName(subject);
-              let teacher = item.teacher;
-              let period = null;
-              for (const day of CORE_DAYS) {
-                const found = (days2[day] || []).find((entry) => {
-                  const text = String(entry.subject && entry.subject.name + " " + entry.subject.code || "").toLowerCase();
-                  return /rfs|tle/i.test(text);
-                });
-                if (found) {
-                  period = found.period;
-                  break;
-                }
-              }
-              if (!period) {
-                period = days2.Monday && days2.Monday.length ? days2.Monday[0].period : null;
-              }
-              if (!period) {
-                addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "No paired TLE period for Research", suggestion: "Place the paired TLE subject first" });
-                return;
-              }
-              if (!teacher) {
-                teacher = teacherFor(section, subject, sectionIndex, coreSubjects.length);
-              }
-              CORE_DAYS.forEach((day) => days2[day].push({ period, subject, teacher }));
-              if (teacher) {
-                CORE_DAYS.forEach((day) => busy.add(teacher.id + "|" + day + "|" + period));
-                teacherLoad.set(teacher.id, (teacherLoad.get(teacher.id) || 0) + (Number(subject.weeklyMeetings) || 4));
-              }
-            });
-            hgpSubjects.forEach((subject, subjectIndex) => {
-              const teacher = teacherFor(section, subject, sectionIndex, coreSubjects.length + subjectIndex);
-              let period = null;
-              for (let candidate = 1; candidate <= FRIDAY_PERIODS; candidate++) {
-                if (isSectionFree(section, ["Friday"], candidate) && isTeacherFree(teacher, ["Friday"], candidate)) {
-                  period = candidate;
-                  break;
-                }
-              }
-              let assignedTeacher = teacher;
-              if (!period) {
-                for (let candidate = 1; candidate <= FRIDAY_PERIODS; candidate++) {
-                  if (!isSectionFree(section, ["Friday"], candidate)) continue;
-                  const backup = teachers.find((item) => teacherCoversSection(item, section.id) && isTeacherFree(item, ["Friday"], candidate));
-                  if (backup) {
-                    period = candidate;
-                    assignedTeacher = backup;
-                    break;
-                  }
-                }
-              }
-              if (period) {
-                occupy(section, assignedTeacher, ["Friday"], period);
-                days2.Friday.push({ period, subject, teacher: assignedTeacher });
-              } else {
-                addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "No free Friday period for HGP", suggestion: "Free a Friday period" });
-              }
-            });
-          });
-          const toEntry = (entry) => ({
-            period: entry.period,
-            subject: {
-              id: entry.subject.id,
-              code: entry.subject.code,
-              name: entry.subject.name,
-              teacherId: entry.teacher ? entry.teacher.id : null,
-              teacherName: entry.teacher ? entry.teacher.name : null,
-              unassigned: !entry.teacher
-            }
-          });
-          const target = schedules.get(targetSection ? targetSection.id : "") || schedules.values().next().value;
-          const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].map((day) => ({
-            day,
-            periods: (target && target.days[day] || []).slice().sort((a, b) => a.period - b.period).map(toEntry)
-          }));
-          const countUnassigned = (dayList) => dayList.reduce((total, day) => total + day.periods.filter((entry) => entry.subject.unassigned).length, 0);
-          const placementCount = days.reduce((total, day) => total + day.periods.length, 0);
-          const usedTeachers = /* @__PURE__ */ new Set();
-          schedules.forEach((record) => {
-            Object.values(record.days).forEach((entries) => entries.forEach((entry) => {
-              if (entry.teacher) usedTeachers.add(entry.teacher.id);
-            }));
-          });
-          const counts = {
-            placed: placementCount,
-            subjects: targetSubjects.core.length + targetSubjects.friday.length + targetSubjects.hgp.length,
-            sections: gradeSections.length,
-            teachers: usedTeachers.size,
-            unassigned: countUnassigned(days),
-            unplaced: unplacedByGrade.get(Number(gradeLevel)) || 0
-          };
-          try {
-            schedules.forEach((record) => {
-              const recDays = record.days || {};
-              Object.keys(recDays).forEach((day) => {
-                (recDays[day] || []).forEach((entry) => {
-                  const subject = entry && entry.subject;
-                  if (!subject) return;
-                  if (!subject.periodAssignments) subject.periodAssignments = {};
-                  const list = Array.isArray(subject.periodAssignments[day]) ? subject.periodAssignments[day].slice() : [];
-                  if (!list.includes(entry.period)) list.push(entry.period);
-                  subject.periodAssignments[day] = list.sort((a, b) => a - b);
-                });
-              });
-            });
-            const hgpPlaced = [];
-            const hgpSeen = /* @__PURE__ */ new Set();
-            schedules.forEach((record) => {
-              const recDays = record.days || {};
-              Object.keys(recDays).forEach((day) => {
-                (recDays[day] || []).forEach((entry) => {
-                  if (entry && entry.subject && entry.subject.isHGP && !hgpSeen.has(Number(gradeLevel))) {
-                    hgpSeen.add(Number(gradeLevel));
-                    hgpPlaced.push({ gradeLevel: Number(gradeLevel), day: "Friday", period: Math.max(1, Number(gradeLevel) - 6), duration: 1 });
-                  }
-                });
-              });
-            });
-            if (hgpPlaced.length) {
-              if (!Array.isArray(dataStore.hgpSchedules)) dataStore.hgpSchedules = [];
-              dataStore.hgpSchedules = dataStore.hgpSchedules.filter((h) => Number(h.gradeLevel) !== Number(gradeLevel));
-              dataStore.hgpSchedules.push(...hgpPlaced);
-            }
-            await persistAfterChange();
-          } catch (e) {
-          }
-          return new Response(JSON.stringify({
-            success: true,
-            schedule: {
-              section: targetSection ? {
-                id: targetSection.id,
-                name: targetSection.name,
-                grade: targetSection.grade,
-                adviserName: targetSection.adviserName,
-                room: targetSection.room
-              } : null,
-              days,
-              bellSchedule,
-              fridayBellSchedule: fridayBell,
-              program: bellConfig.program,
-              gradeEnd: bellConfig.end,
-              shift: bellConfig.shift,
-              gradeStart,
-              openPeriod: 8,
-              term: workingTerm,
-              counts
-            },
-            counts,
-            conflicts: unplacedDetails.filter((item) => Number(item.grade) === Number(gradeLevel)).map((item) => ({ sectionName: item.sectionName, subjectCode: item.subjectCode, subjectName: item.subjectName, reason: item.reason, suggestion: item.suggestion })),
-            sectionSchedules: Array.from(schedules.entries()).map(([id, record]) => {
-              const recordDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].map((day) => ({
-                day,
-                periods: (record.days[day] || []).slice().sort((a, b) => a.period - b.period).map(toEntry)
-              }));
-              return {
-                section: { id: record.section.id, name: record.section.name, grade: record.section.grade, adviserName: record.section.adviserName, room: record.section.room },
-                days: recordDays,
-                counts: {
-                  placed: recordDays.reduce((total, day) => total + day.periods.length, 0),
-                  subjects: targetSubjects.core.length + targetSubjects.friday.length + targetSubjects.hgp.length,
-                  sections: gradeSections.length,
-                  teachers: usedTeachers.size,
-                  unassigned: countUnassigned(recordDays),
-                  unplaced: unplacedBySection.get(id) || 0
-                }
-              };
-            }),
-            term: workingTerm,
-            policyValidation: { conflicts: [], isValid: true, conflictCount: 0 }
-          }), {
+          return new Response(JSON.stringify(result), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
         } catch (error) {
@@ -965,7 +494,7 @@ var app = {
           }
           if (validationResult.valid) {
             await integration.saveSubject(subject);
-            if (await persistAfterChange()) return persistConflictResponse();
+            if (await persistAfterChange2()) return persistConflictResponse();
             return new Response(JSON.stringify({
               success: true,
               message: `${action || "saved"} successful`,
@@ -1042,7 +571,7 @@ var app = {
             });
           }
           await integration.saveSubject({ ...subject, weeklyMeetings: meetingCount, updatedAt: (/* @__PURE__ */ new Date()).toISOString() });
-          if (await persistAfterChange()) return persistConflictResponse();
+          if (await persistAfterChange2()) return persistConflictResponse();
           return new Response(JSON.stringify({
             success: true,
             message: `Meetings per week set to ${meetingCount} for ${subject.code}`,
@@ -1075,14 +604,14 @@ var app = {
         }
         const teacher = { ...body.teacher, id: body.teacher.id || "t-" + Date.now() };
         await integration.saveTeacher(teacher);
-        if (await persistAfterChange()) return persistConflictResponse();
+        if (await persistAfterChange2()) return persistConflictResponse();
         return new Response(JSON.stringify({ success: true, teacher }), {
           headers: { "Content-Type": "application/json", ...corsHeaders }
         });
       }
       if (path.match(/^\/api\/teachers\/[^/]+$/) && method === "DELETE") {
         await integration.deleteTeacher(path.replace("/api/teachers/", ""));
-        if (await persistAfterChange()) return persistConflictResponse();
+        if (await persistAfterChange2()) return persistConflictResponse();
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json", ...corsHeaders }
         });
@@ -1105,14 +634,14 @@ var app = {
         }
         const section = { ...body.section, id: body.section.id || "sec-" + Date.now() };
         await integration.saveSection(section);
-        if (await persistAfterChange()) return persistConflictResponse();
+        if (await persistAfterChange2()) return persistConflictResponse();
         return new Response(JSON.stringify({ success: true, section }), {
           headers: { "Content-Type": "application/json", ...corsHeaders }
         });
       }
       if (path.match(/^\/api\/sections\/[^/]+$/) && method === "DELETE") {
         await integration.deleteSection(path.replace("/api/sections/", ""));
-        if (await persistAfterChange()) return persistConflictResponse();
+        if (await persistAfterChange2()) return persistConflictResponse();
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json", ...corsHeaders }
         });
@@ -1185,7 +714,7 @@ var app = {
             });
           }
           const gradeStartTimes = await integration.setGradeStartTime(grade, startTime);
-          if (await persistAfterChange()) return persistConflictResponse();
+          if (await persistAfterChange2()) return persistConflictResponse();
           const bell = buildConfiguredBell(settingsStore.get(), grade);
           return new Response(JSON.stringify({
             success: true,
@@ -1231,7 +760,7 @@ var app = {
             }
           }
           const assignment = await integration.saveAssignment(sectionId, subjectId, teacherId);
-          if (await persistAfterChange()) return persistConflictResponse();
+          if (await persistAfterChange2()) return persistConflictResponse();
           return new Response(JSON.stringify({ success: true, assignment }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
@@ -1248,7 +777,7 @@ var app = {
           const payload = body && (body.snapshot || body.database || body.data || body);
           const fileName = storeText(body && (body.fileName || body.file_name)) || null;
           const imported = dataStore.importSnapshot(payload, fileName);
-          if (await persistAfterChange()) return persistConflictResponse();
+          if (await persistAfterChange2()) return persistConflictResponse();
           return new Response(JSON.stringify({
             success: true,
             message: "Database imported",
@@ -1321,7 +850,7 @@ var app = {
               copied += 1;
             });
           });
-          if (await persistAfterChange()) return persistConflictResponse();
+          if (await persistAfterChange2()) return persistConflictResponse();
           return new Response(JSON.stringify({
             success: true,
             copied,
@@ -1365,7 +894,7 @@ var app = {
             });
           });
           if (removed > 0) {
-            if (await persistAfterChange()) return persistConflictResponse();
+            if (await persistAfterChange2()) return persistConflictResponse();
           }
           return new Response(JSON.stringify({ success: true, removed, total: dataStore.getSubjects().length }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
@@ -1401,7 +930,7 @@ var app = {
             }
           });
           if (changed > 0) {
-            if (await persistAfterChange()) return persistConflictResponse();
+            if (await persistAfterChange2()) return persistConflictResponse();
           }
           return new Response(JSON.stringify({ success: true, changed, total: dataStore.getSubjects().length }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
@@ -1417,6 +946,12 @@ var app = {
         try {
           const body = await request.json().catch(() => ({}));
           const workingTerm = storeText(body.workingTerm) || storeText(dataStore.meta && dataStore.meta.term) || "1st";
+          for (const g of [7, 8, 9, 10, 11, 12]) {
+            try {
+              await generateSchedule(workingTerm, g);
+            } catch (e) {
+            }
+          }
           const subjects = dataStore.getSubjects();
           let fixed = 0;
           subjects.forEach((subject) => {
@@ -1500,7 +1035,7 @@ var app = {
             fixed += 1;
           }
           if (fixed > 0) {
-            if (await persistAfterChange()) return persistConflictResponse();
+            if (await persistAfterChange2()) return persistConflictResponse();
           }
           return new Response(JSON.stringify({ success: true, fixed, total: subjects.length }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
@@ -1536,7 +1071,7 @@ var app = {
           }
           if (label) dataStore.saveActivity({ sectionId, day, period, term, label });
           else dataStore.deleteActivity(sectionId, day, period, term);
-          if (await persistAfterChange()) return persistConflictResponse();
+          if (await persistAfterChange2()) return persistConflictResponse();
           return new Response(JSON.stringify({ success: true, activities: dataStore.getActivities() }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
@@ -1577,7 +1112,7 @@ var app = {
             activeSchoolYear: body.activeSchoolYear,
             activeTerm: body.activeTerm
           });
-          if (await persistAfterChange()) return persistConflictResponse();
+          if (await persistAfterChange2()) return persistConflictResponse();
           return new Response(JSON.stringify({
             success: true,
             years: settings.years,
@@ -1607,7 +1142,7 @@ var app = {
         try {
           const body = await request.json();
           const settings = settingsStore.save(body && body.settings ? body.settings : body);
-          if (await persistAfterChange()) return persistConflictResponse();
+          if (await persistAfterChange2()) return persistConflictResponse();
           return new Response(JSON.stringify({
             success: true,
             settings,
@@ -1631,7 +1166,7 @@ var app = {
         dataStore.hgpSchedules = [];
         dataStore.meta = { importedAt: null, fileName: null, schoolYear: null, term: null, source: null };
         const settings = settingsStore.reset();
-        if (await persistAfterChange()) return persistConflictResponse();
+        if (await persistAfterChange2()) return persistConflictResponse();
         return new Response(JSON.stringify({ success: true, settings, database: dataStore.getMeta() }), {
           headers: { "Content-Type": "application/json", ...corsHeaders }
         });
@@ -1701,7 +1236,7 @@ var app = {
           dataStore.assignments = [];
           dataStore.hgpSchedules = [];
           dataStore.meta = { importedAt: null, fileName: null, schoolYear: null, term: null, source: null };
-          if (await persistAfterChange()) return persistConflictResponse();
+          if (await persistAfterChange2()) return persistConflictResponse();
           return new Response(JSON.stringify({ success: true, archived: { label, summary }, database: dataStore.getMeta() }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
@@ -1730,7 +1265,7 @@ var app = {
             });
           }
           applyWorkspaceSnapshot(JSON.parse(row.snapshot));
-          if (await persistAfterChange()) return persistConflictResponse();
+          if (await persistAfterChange2()) return persistConflictResponse();
           return new Response(JSON.stringify({ success: true, database: dataStore.getMeta() }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
@@ -2723,6 +2258,485 @@ var dataStore = {
     this.activities = this.activities.filter((item) => !(item.sectionId === sectionId && item.day === day && item.period === period && item.term === term));
   }
 };
+async function generateSchedule(workingTerm, gradeLevel) {
+  const allSubjects = (await dataStore.getSubjects()).filter((subject) => !subject.term || String(subject.term) === String(workingTerm));
+  const teachers = await dataStore.getTeachers();
+  const sections = await dataStore.getSections();
+  const assignments = dataStore.getAssignments ? await dataStore.getAssignments() : [];
+  const gradeSections = sections.filter((section) => Number(section.grade) === gradeLevel);
+  const targetSection = gradeSections[0] || null;
+  const subjectsByGrade = /* @__PURE__ */ new Map();
+  const isSpecialProgramSection = (program) => program === "RFS" || program === "ESPS/STEP";
+  const isSpecialProgramSubject = (subject) => {
+    if (!subject || subject.isHGP) return false;
+    if ((subject.program || "Regular") === "Special Program") return true;
+    const grade = Number(subject.gradeLevel);
+    const isJHS = subject.schoolLevel === "JHS" || grade >= 7 && grade <= 10;
+    if (!isJHS) return false;
+    return /research|rfs/i.test(String((subject.name || "") + " " + (subject.code || "")));
+  };
+  const isResearchSubject = (subject) => /research|rfs/i.test(String(subject && subject.name || "") + " " + String(subject && subject.code || ""));
+  const subjectAppliesToSection = (subject, program) => {
+    if (isSpecialProgramSection(program)) return true;
+    if (isSpecialProgramSubject(subject)) return false;
+    return true;
+  };
+  const isElectiveSubject = (subject) => /^elective/i.test(String(subject && subject.type || ""));
+  const sectionElectiveCodes = (section) => {
+    const codes = section && (section.electiveCodes || section.elective_codes || section.electives);
+    return new Set((Array.isArray(codes) ? codes : []).map((code) => String(code || "").trim().toUpperCase()).filter(Boolean));
+  };
+  const listsFor = (gradeOrSection, programArg) => {
+    const section = gradeOrSection && typeof gradeOrSection === "object" && gradeOrSection.grade != null ? gradeOrSection : null;
+    const grade = section ? section.grade : gradeOrSection;
+    const program = section ? section.program || "Regular" : programArg || "Regular";
+    const key = Number(grade) + "|" + (program || "Regular");
+    if (!subjectsByGrade.has(key)) {
+      const seenCodes = /* @__PURE__ */ new Set();
+      const gradeSubjects = allSubjects.filter(
+        (subject) => (Number(subject.gradeLevel) === Number(grade) || Number(subject.hgpGradeLevel) === Number(grade)) && subjectAppliesToSection(subject, program)
+      ).filter((subject) => {
+        const dedupeKey = String(subject.code || subject.name || "").trim().toUpperCase() + "|" + String(subject.program || "Regular");
+        if (!dedupeKey || seenCodes.has(dedupeKey)) return false;
+        seenCodes.add(dedupeKey);
+        return true;
+      });
+      const lists = {
+        core: gradeSubjects.filter((subject) => !subject.isFridayOnly && !subject.isHGP),
+        friday: gradeSubjects.filter((subject) => subject.isFridayOnly && !subject.isHGP),
+        hgp: gradeSubjects.filter((subject) => subject.isHGP)
+      };
+      subjectsByGrade.set(key, lists);
+    }
+    const base = subjectsByGrade.get(key);
+    const codes = sectionElectiveCodes(section);
+    const filterElectives = (list) => (list || []).filter((subject) => {
+      if (!isElectiveSubject(subject)) return true;
+      if (!section) return true;
+      if (codes.size === 0) return false;
+      return codes.has(String(subject.code || "").trim().toUpperCase());
+    });
+    return {
+      core: filterElectives(base.core),
+      friday: filterElectives(base.friday),
+      hgp: base.hgp
+    };
+  };
+  const targetSubjects = listsFor(targetSection || gradeLevel, targetSection && targetSection.program);
+  if (!targetSubjects.core.length && !targetSubjects.friday.length && !targetSubjects.hgp.length) {
+    return { error: "No subjects found for Grade " + gradeLevel, status: 400 };
+  }
+  const adminSettings = settingsStore.get();
+  const bellConfig = buildConfiguredBell(adminSettings, gradeLevel, targetSection && targetSection.shift, targetSection && targetSection.program);
+  const bellSchedule = bellConfig.rows;
+  const fridayBell = buildFridayBell(adminSettings, targetSection && targetSection.program);
+  const gradeStart = bellConfig.start;
+  const assignmentsByKey = new Map(assignments.map((item) => [item.sectionId + "|" + item.subjectId, item.teacherId]));
+  const CORE_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday"];
+  const FRIDAY_SLOTS = [1, 2, 4, 5];
+  const CORE_PERIODS = 7;
+  const FRIDAY_PERIODS = fridayBell.reduce((max, row) => Math.max(max, Number(row.period) || 0), 0) || CORE_PERIODS;
+  const teacherTeaches = (teacher, grade) => {
+    const grades = (teacher.gradeLevels || []).map(Number);
+    return grades.length === 0 || grades.includes(Number(grade));
+  };
+  const teacherCoversSection = (teacher, sectionId) => {
+    const ids = (teacher.sectionIds || []).map(String);
+    return ids.length === 0 || ids.includes(String(sectionId));
+  };
+  const subjectTeacherIds = /* @__PURE__ */ new Map();
+  const busy = /* @__PURE__ */ new Set();
+  const sectionSlot = /* @__PURE__ */ new Set();
+  const teacherLoad = /* @__PURE__ */ new Map();
+  const loadOf = (teacher) => teacherLoad.get(teacher.id) || 0;
+  const capacityOf = (teacher) => Math.max(1, Number(teacher.weeklyHours) || 0) || 40;
+  const teacherFor = (section, subject, sectionIndex, subjectIndex) => {
+    const explicitId = assignmentsByKey.get(section.id + "|" + subject.id);
+    const explicit = explicitId ? teachers.find((teacher) => teacher.id === explicitId) : null;
+    if (explicit) return explicit;
+    const cachedId = subjectTeacherIds.get(subject.id);
+    const cached = cachedId ? teachers.find((teacher) => teacher.id === cachedId) : null;
+    if (cached && teacherTeaches(cached, section.grade) && teacherCoversSection(cached, section.id) && loadOf(cached) < capacityOf(cached)) return cached;
+    const inGrade = teachers.filter((teacher) => teacherTeaches(teacher, section.grade) && teacherCoversSection(teacher, section.id));
+    const subjectArea = subjectAreaName(subject);
+    const byArea = inGrade.filter((teacher) => areaMatches(teacher.learningArea, subjectArea));
+    const areaTeachers = teachers.filter((teacher) => teacherCoversSection(teacher, section.id) && areaMatches(teacher.learningArea, subjectArea));
+    const pool = byArea.length ? byArea : areaTeachers.length ? areaTeachers : inGrade;
+    if (!pool.length) return null;
+    const open = pool.filter((teacher) => loadOf(teacher) < capacityOf(teacher));
+    const chosen = open.length ? open.slice().sort((a, b) => loadOf(a) - loadOf(b))[0] : pool[(sectionIndex + subjectIndex) % pool.length];
+    subjectTeacherIds.set(subject.id, chosen.id);
+    return chosen;
+  };
+  const isTeacherFree = (teacher, days2, period) => !teacher || days2.every((day) => !busy.has(teacher.id + "|" + day + "|" + period));
+  const isSectionFree = (section, days2, period) => days2.every((day) => !sectionSlot.has(section.id + "|" + day + "|" + period));
+  const occupy = (section, teacher, days2, period) => {
+    days2.forEach((day) => {
+      sectionSlot.add(section.id + "|" + day + "|" + period);
+      if (teacher) {
+        busy.add(teacher.id + "|" + day + "|" + period);
+        teacherLoad.set(teacher.id, loadOf(teacher) + 1);
+      }
+    });
+  };
+  const schedules = /* @__PURE__ */ new Map();
+  const unplacedByGrade = /* @__PURE__ */ new Map();
+  const unplacedBySection = /* @__PURE__ */ new Map();
+  const unplacedDetails = [];
+  const addUnplaced = (grade, detail) => {
+    unplacedByGrade.set(Number(grade), (unplacedByGrade.get(Number(grade)) || 0) + 1);
+    if (detail && detail.sectionId) unplacedBySection.set(detail.sectionId, (unplacedBySection.get(detail.sectionId) || 0) + 1);
+    if (detail) unplacedDetails.push({ grade: Number(grade), sectionId: detail.sectionId, sectionName: detail.sectionName, subjectCode: detail.subjectCode, subjectName: detail.subjectName, reason: detail.reason, suggestion: detail.suggestion });
+  };
+  const sectionIndexByGrade = /* @__PURE__ */ new Map();
+  const orderedSections = sections.slice().sort(
+    (a, b) => Number(a.grade) - Number(b.grade) || String(a.name).localeCompare(String(b.name))
+  );
+  orderedSections.forEach((section) => {
+    const lists = listsFor(section);
+    if (!lists.core.length && !lists.friday.length && !lists.hgp.length) return;
+    const coreSubjects = lists.core;
+    const fridaySubjects = lists.friday;
+    const hgpSubjects = lists.hgp;
+    const sectionIndex = sectionIndexByGrade.get(Number(section.grade)) || 0;
+    sectionIndexByGrade.set(Number(section.grade), sectionIndex + 1);
+    const days2 = { Monday: [], Tuesday: [], Wednesday: [], Thursday: [], Friday: [] };
+    schedules.set(section.id, { section, days: days2 });
+    const researchShared = [];
+    const schedulableSubjects = coreSubjects.filter((subject) => {
+      if (isSpecialProgramSection(section.program) && isResearchSubject(subject)) {
+        researchShared.push({ subject, teacher: null });
+        return false;
+      }
+      return true;
+    });
+    const splitMode = schedulableSubjects.length === 8;
+    const fullCount = splitMode ? 6 : schedulableSubjects.length;
+    const subjectTeachers = schedulableSubjects.map((subject, subjectIndex) => teacherFor(section, subject, sectionIndex, subjectIndex));
+    const fridayOverflow = [];
+    const fullPeriods = staggerAssignment(section, subjectTeachers.slice(0, fullCount), sectionIndex, busy, CORE_DAYS, splitMode ? fullCount : CORE_PERIODS);
+    const corePeriods = schedulableSubjects.map((_, index) => index < fullCount ? fullPeriods[index] || null : null);
+    if (!corePeriods.includes(1)) {
+      for (let index = 0; index < fullCount; index++) {
+        const oldPeriod = corePeriods[index];
+        if (!oldPeriod || oldPeriod === 1) continue;
+        const alternative = teachers.find(
+          (teacher) => teacherTeaches(teacher, section.grade) && teacherCoversSection(teacher, section.id) && areaMatches(teacher.learningArea, subjectAreaName(coreSubjects[index])) && !subjectTeachers.some((chosen) => chosen && chosen.id === teacher.id) && CORE_DAYS.every((day) => !busy.has(teacher.id + "|" + day + "|1"))
+        );
+        if (!alternative) continue;
+        const oldTeacher = subjectTeachers[index];
+        if (oldTeacher) CORE_DAYS.forEach((day) => {
+          busy.delete(oldTeacher.id + "|" + day + "|" + oldPeriod);
+          teacherLoad.set(oldTeacher.id, Math.max(0, loadOf(oldTeacher) - 1));
+        });
+        subjectTeachers[index] = alternative;
+        CORE_DAYS.forEach((day) => {
+          busy.add(alternative.id + "|" + day + "|1");
+          teacherLoad.set(alternative.id, loadOf(alternative) + 1);
+        });
+        corePeriods[index] = 1;
+        break;
+      }
+    }
+    const splitPair = splitMode ? schedulableSubjects.slice(fullCount) : [];
+    if (splitPair.length === 2 && Math.random() < 0.5) splitPair.reverse();
+    const fridayPairs = Math.random() < 0.5 ? [[1, 2], [3, 4]] : [[3, 4], [1, 2]];
+    const splitPlan = new Map(splitPair.map((subject, index) => [subject.id, {
+      coreDays: index === 0 ? ["Monday", "Tuesday"] : ["Wednesday", "Thursday"],
+      fridayPair: fridayPairs[index]
+    }]));
+    schedulableSubjects.forEach((subject, subjectIndex) => {
+      const subjectMeetingCount = Math.min(4, Math.max(1, Number(subject.weeklyMeetings) || 4));
+      const subjectDays = splitMode && subjectIndex >= fullCount ? ["Monday", "Tuesday"] : CORE_DAYS.slice(0, subjectMeetingCount);
+      if (splitMode && subjectIndex >= fullCount) {
+        const plan = splitPlan.get(subject.id) || { coreDays: ["Monday", "Tuesday"], fridayPair: [1, 2] };
+        const coreDays = plan.coreDays;
+        let teacher2 = subjectTeachers[subjectIndex];
+        const period2 = 7;
+        const areaName = subjectAreaName(subject);
+        if (!(isSectionFree(section, coreDays, period2) && isTeacherFree(teacher2, coreDays, period2))) {
+          const candidates = teachers.filter((item) => teacherCoversSection(item, section.id) && teacherTeaches(item, section.grade) && isTeacherFree(item, coreDays, period2)).sort((a, b) => (areaMatches(b.learningArea, areaName) ? 1 : 0) - (areaMatches(a.learningArea, areaName) ? 1 : 0) || loadOf(a) - loadOf(b));
+          if (candidates.length) {
+            teacher2 = candidates[0];
+            subjectTeachers[subjectIndex] = teacher2;
+          }
+        }
+        if (isSectionFree(section, coreDays, period2) && isTeacherFree(teacher2, coreDays, period2)) {
+          occupy(section, teacher2, coreDays, period2);
+          coreDays.forEach((day) => days2[day].push({ period: period2, subject, teacher: teacher2 }));
+        } else {
+          addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "No free period 7 for split subject", suggestion: "Free period 7 or reduce subjects" });
+        }
+        const meetings = Number(subject.weeklyMeetings) || 4;
+        const fridayNeeded = Math.max(2, meetings - coreDays.length);
+        const picks = [];
+        const pairFits = (pair) => pair.every((p) => p <= FRIDAY_PERIODS && isSectionFree(section, ["Friday"], p) && isTeacherFree(teacher2, ["Friday"], p));
+        const alternate = plan.fridayPair[0] === 1 ? [3, 4] : [1, 2];
+        if (pairFits(plan.fridayPair)) picks.push(...plan.fridayPair);
+        else if (pairFits(alternate)) picks.push(...alternate);
+        for (let p = 1; p <= FRIDAY_PERIODS && picks.length < fridayNeeded; p++) {
+          if (picks.includes(p)) continue;
+          if (isSectionFree(section, ["Friday"], p) && isTeacherFree(teacher2, ["Friday"], p)) picks.push(p);
+        }
+        picks.sort((a, b) => a - b).forEach((p) => {
+          occupy(section, teacher2, ["Friday"], p);
+          days2.Friday.push({ period: p, subject, teacher: teacher2 });
+        });
+        if (picks.length < fridayNeeded) {
+          addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "Not enough free Friday periods for split subject", suggestion: "Free a Friday period" });
+        }
+        return;
+      }
+      let teacher = subjectTeachers[subjectIndex];
+      let period = corePeriods[subjectIndex];
+      if (!period) {
+        const areaName = subjectAreaName(subject);
+        const takenPeriods = new Set(corePeriods.filter(Boolean));
+        const candidates = teachers.filter((item) => teacherCoversSection(item, section.id) && teacherTeaches(item, section.grade)).sort((a, b) => (areaMatches(b.learningArea, areaName) ? 1 : 0) - (areaMatches(a.learningArea, areaName) ? 1 : 0) || loadOf(a) - loadOf(b));
+        for (const item of candidates) {
+          for (let candidate = 1; candidate <= CORE_PERIODS; candidate++) {
+            if (takenPeriods.has(candidate) || !isSectionFree(section, subjectDays, candidate) || !isTeacherFree(item, subjectDays, candidate)) continue;
+            teacher = item;
+            period = candidate;
+            subjectTeachers[subjectIndex] = item;
+            corePeriods[subjectIndex] = candidate;
+            break;
+          }
+          if (period) break;
+        }
+      }
+      if (!period) {
+        fridayOverflow.push({ subject, teacher });
+        return;
+      }
+      occupy(section, teacher, subjectDays, period);
+      subjectDays.forEach((day) => days2[day].push({ period, subject, teacher }));
+    });
+    fridaySubjects.forEach((subject, subjectIndex) => {
+      const explicitId = assignmentsByKey.get(section.id + "|" + subject.id);
+      const explicitTeacher = explicitId ? teachers.find((teacher2) => teacher2.id === explicitId) : null;
+      const areaPool = teachers.filter((teacher2) => teacherCoversSection(teacher2, section.id) && areaMatches(teacher2.learningArea, subjectAreaName(subject)));
+      const teacher = explicitTeacher || (areaPool.length ? areaPool[(sectionIndex + subjectIndex) % areaPool.length] : teacherFor(section, subject, sectionIndex, subjectIndex));
+      const meetings = Math.max(2, Number(subject.weeklyMeetings) || 2);
+      const offset = sectionIndex % FRIDAY_SLOTS.length;
+      const rotation = FRIDAY_SLOTS.slice(offset).concat(FRIDAY_SLOTS.slice(0, offset));
+      const picks = [];
+      for (let i = 0; i < rotation.length && picks.length < meetings; i += 2) {
+        const first = rotation[i];
+        const second = rotation[i + 1];
+        const fits = second && !picks.includes(first) && !picks.includes(second) && isSectionFree(section, ["Friday"], first) && isSectionFree(section, ["Friday"], second) && isTeacherFree(teacher, ["Friday"], first) && isTeacherFree(teacher, ["Friday"], second);
+        if (fits) picks.push(first, second);
+      }
+      for (let period = 1; period <= FRIDAY_PERIODS && picks.length < meetings; period++) {
+        if (picks.includes(period)) continue;
+        if (isSectionFree(section, ["Friday"], period) && isTeacherFree(teacher, ["Friday"], period)) picks.push(period);
+      }
+      if (picks.length < meetings) addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "Not enough free Friday periods for " + meetings + " meetings", suggestion: "Free a Friday period or reduce weekly meetings" });
+      picks.sort((a, b) => a - b).forEach((period) => {
+        occupy(section, teacher, ["Friday"], period);
+        days2.Friday.push({ period, subject, teacher });
+      });
+    });
+    fridayOverflow.forEach((item) => {
+      const areaName = subjectAreaName(item.subject);
+      let teacher = item.teacher;
+      let period = null;
+      for (let candidate = 1; candidate <= FRIDAY_PERIODS; candidate++) {
+        if (isSectionFree(section, ["Friday"], candidate) && isTeacherFree(teacher, ["Friday"], candidate)) {
+          period = candidate;
+          break;
+        }
+      }
+      if (!period) {
+        for (let candidate = 1; candidate <= FRIDAY_PERIODS && !period; candidate++) {
+          if (!isSectionFree(section, ["Friday"], candidate)) continue;
+          const candidatePool = teachers.filter((other) => teacherCoversSection(other, section.id) && teacherTeaches(other, section.grade) && isTeacherFree(other, ["Friday"], candidate));
+          const backup = candidatePool.sort((a, b) => (areaMatches(b.learningArea, areaName) ? 1 : 0) - (areaMatches(a.learningArea, areaName) ? 1 : 0) || loadOf(a) - loadOf(b))[0];
+          if (backup) {
+            period = candidate;
+            teacher = backup;
+          }
+        }
+      }
+      if (!period) {
+        addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: item.subject.code, subjectName: item.subject.name, reason: "No free Friday period for overflow subject", suggestion: "Assign a backup teacher or free a Friday slot" });
+        return;
+      }
+      occupy(section, teacher, ["Friday"], period);
+      days2.Friday.push({ period, subject: item.subject, teacher });
+    });
+    researchShared.forEach((item) => {
+      const subject = item.subject;
+      const areaName = subjectAreaName(subject);
+      let teacher = item.teacher;
+      let period = null;
+      for (const day of CORE_DAYS) {
+        const found = (days2[day] || []).find((entry) => {
+          const text = String(entry.subject && entry.subject.name + " " + entry.subject.code || "").toLowerCase();
+          return /rfs|tle/i.test(text);
+        });
+        if (found) {
+          period = found.period;
+          break;
+        }
+      }
+      if (!period) {
+        period = days2.Monday && days2.Monday.length ? days2.Monday[0].period : null;
+      }
+      if (!period) {
+        addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "No paired TLE period for Research", suggestion: "Place the paired TLE subject first" });
+        return;
+      }
+      if (!teacher) {
+        teacher = teacherFor(section, subject, sectionIndex, coreSubjects.length);
+      }
+      CORE_DAYS.forEach((day) => days2[day].push({ period, subject, teacher }));
+      if (teacher) {
+        CORE_DAYS.forEach((day) => busy.add(teacher.id + "|" + day + "|" + period));
+        teacherLoad.set(teacher.id, (teacherLoad.get(teacher.id) || 0) + (Number(subject.weeklyMeetings) || 4));
+      }
+    });
+    hgpSubjects.forEach((subject, subjectIndex) => {
+      const teacher = teacherFor(section, subject, sectionIndex, coreSubjects.length + subjectIndex);
+      let period = null;
+      for (let candidate = 1; candidate <= FRIDAY_PERIODS; candidate++) {
+        if (isSectionFree(section, ["Friday"], candidate) && isTeacherFree(teacher, ["Friday"], candidate)) {
+          period = candidate;
+          break;
+        }
+      }
+      let assignedTeacher = teacher;
+      if (!period) {
+        for (let candidate = 1; candidate <= FRIDAY_PERIODS; candidate++) {
+          if (!isSectionFree(section, ["Friday"], candidate)) continue;
+          const backup = teachers.find((item) => teacherCoversSection(item, section.id) && isTeacherFree(item, ["Friday"], candidate));
+          if (backup) {
+            period = candidate;
+            assignedTeacher = backup;
+            break;
+          }
+        }
+      }
+      if (period) {
+        occupy(section, assignedTeacher, ["Friday"], period);
+        days2.Friday.push({ period, subject, teacher: assignedTeacher });
+      } else {
+        addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "No free Friday period for HGP", suggestion: "Free a Friday period" });
+      }
+    });
+  });
+  const toEntry = (entry) => ({
+    period: entry.period,
+    subject: {
+      id: entry.subject.id,
+      code: entry.subject.code,
+      name: entry.subject.name,
+      teacherId: entry.teacher ? entry.teacher.id : null,
+      teacherName: entry.teacher ? entry.teacher.name : null,
+      unassigned: !entry.teacher
+    }
+  });
+  const target = schedules.get(targetSection ? targetSection.id : "") || schedules.values().next().value;
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].map((day) => ({
+    day,
+    periods: (target && target.days[day] || []).slice().sort((a, b) => a.period - b.period).map(toEntry)
+  }));
+  const countUnassigned = (dayList) => dayList.reduce((total, day) => total + day.periods.filter((entry) => entry.subject.unassigned).length, 0);
+  const placementCount = days.reduce((total, day) => total + day.periods.length, 0);
+  const usedTeachers = /* @__PURE__ */ new Set();
+  schedules.forEach((record) => {
+    Object.values(record.days).forEach((entries) => entries.forEach((entry) => {
+      if (entry.teacher) usedTeachers.add(entry.teacher.id);
+    }));
+  });
+  const counts = {
+    placed: placementCount,
+    subjects: targetSubjects.core.length + targetSubjects.friday.length + targetSubjects.hgp.length,
+    sections: gradeSections.length,
+    teachers: usedTeachers.size,
+    unassigned: countUnassigned(days),
+    unplaced: unplacedByGrade.get(Number(gradeLevel)) || 0
+  };
+  try {
+    schedules.forEach((record) => {
+      const recDays = record.days || {};
+      Object.keys(recDays).forEach((day) => {
+        (recDays[day] || []).forEach((entry) => {
+          const subject = entry && entry.subject;
+          if (!subject) return;
+          if (!subject.periodAssignments) subject.periodAssignments = {};
+          const list = Array.isArray(subject.periodAssignments[day]) ? subject.periodAssignments[day].slice() : [];
+          if (!list.includes(entry.period)) list.push(entry.period);
+          subject.periodAssignments[day] = list.sort((a, b) => a - b);
+        });
+      });
+    });
+    const hgpPlaced = [];
+    const hgpSeen = /* @__PURE__ */ new Set();
+    schedules.forEach((record) => {
+      const recDays = record.days || {};
+      Object.keys(recDays).forEach((day) => {
+        (recDays[day] || []).forEach((entry) => {
+          if (entry && entry.subject && entry.subject.isHGP && !hgpSeen.has(Number(gradeLevel))) {
+            hgpSeen.add(Number(gradeLevel));
+            hgpPlaced.push({ gradeLevel: Number(gradeLevel), day: "Friday", period: Math.max(1, Number(gradeLevel) - 6), duration: 1 });
+          }
+        });
+      });
+    });
+    if (hgpPlaced.length) {
+      if (!Array.isArray(dataStore.hgpSchedules)) dataStore.hgpSchedules = [];
+      dataStore.hgpSchedules = dataStore.hgpSchedules.filter((h) => Number(h.gradeLevel) !== Number(gradeLevel));
+      dataStore.hgpSchedules.push(...hgpPlaced);
+    }
+    await persistAfterChange();
+  } catch (e) {
+  }
+  return {
+    success: true,
+    schedule: {
+      section: targetSection ? {
+        id: targetSection.id,
+        name: targetSection.name,
+        grade: targetSection.grade,
+        adviserName: targetSection.adviserName,
+        room: targetSection.room
+      } : null,
+      days,
+      bellSchedule,
+      fridayBellSchedule: fridayBell,
+      program: bellConfig.program,
+      gradeEnd: bellConfig.end,
+      shift: bellConfig.shift,
+      gradeStart,
+      openPeriod: 8,
+      term: workingTerm,
+      counts
+    },
+    counts,
+    conflicts: unplacedDetails.filter((item) => Number(item.grade) === Number(gradeLevel)).map((item) => ({ sectionName: item.sectionName, subjectCode: item.subjectCode, subjectName: item.subjectName, reason: item.reason, suggestion: item.suggestion })),
+    sectionSchedules: Array.from(schedules.entries()).map(([id, record]) => {
+      const recordDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].map((day) => ({
+        day,
+        periods: (record.days[day] || []).slice().sort((a, b) => a.period - b.period).map(toEntry)
+      }));
+      return {
+        section: { id: record.section.id, name: record.section.name, grade: record.section.grade, adviserName: record.section.adviserName, room: record.section.room },
+        days: recordDays,
+        counts: {
+          placed: recordDays.reduce((total, day) => total + day.periods.length, 0),
+          subjects: targetSubjects.core.length + targetSubjects.friday.length + targetSubjects.hgp.length,
+          sections: gradeSections.length,
+          teachers: usedTeachers.size,
+          unassigned: countUnassigned(recordDays),
+          unplaced: unplacedBySection.get(id) || 0
+        }
+      };
+    }),
+    term: workingTerm,
+    policyValidation: { conflicts: [], isValid: true, conflictCount: 0 }
+  };
+}
 function earliestStartLabel(gradeStartTimes) {
   const starts = Object.values(gradeStartTimes || {}).map(parseTimeToMinutes).filter((value) => value != null);
   return formatMinutes(starts.length ? Math.min(...starts) : 7 * 60);

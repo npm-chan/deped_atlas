@@ -1973,7 +1973,7 @@
           state.validation = await post("/policies/validate", { subjects: state.subjects, workingTerm: state.term });
           remaining = (state.validation && state.validation.totalConflicts) || 0;
         } catch (e) { /* ignore */ }
-        toast("Auto-fixed " + (res.fixed || 0) + " issue(s). " + remaining + " conflict(s) remain.");
+        toast("Auto-fix applied (timetable regenerated). " + (res.fixed || 0) + " subject fix(es). " + remaining + " conflict(s) remain.");
         if (state.view !== "conflicts") state.view = "conflicts";
         render();
       } catch (error) {
