@@ -915,16 +915,17 @@
         '<div class="card-head"><div><h2>Active School Year</h2><div class="hint">Set the start and end date of each term. The active term is used for validation and schedule generation.</div></div><span class="chip">' + esc(activeYear.year) + "</span></div>" +
         '<div class="grid g4">' + activeYear.terms.map(term =>
           '<div class="card" style="margin:0;box-shadow:none"><div class="card-head" style="margin-bottom:8px"><h2 style="font-size:12.5px">' + esc(termLabel(term.key)) + "</h2>" +
-          (term.key === state.term ? '<span class="chip">Active</span>' : '<button class="btn btn-ghost btn-small" data-term="' + esc(term.key) + '">Set active</button>') + "</div>" +
+          (term.key === state.term ? '<span class="chip">Active</span>' : '<button class="btn btn-ghost btn-small" data-term="' + esc(term.key) + '">Set active</button>') + (activeYear.terms.length > 1 ? ' <button class="btn btn-ghost btn-small" data-del-term="' + esc(term.key) + '">Delete</button>' : '') + "</div>" +
           '<div class="field" style="margin-bottom:8px"><label for="termStart-' + esc(term.key) + '">Start date</label><input class="input" type="date" id="termStart-' + esc(term.key) + '" data-term-start="' + esc(term.key) + '" value="' + esc(dateInputValue(term.start)) + '"></div>' +
           '<div class="field"><label for="termEnd-' + esc(term.key) + '">End date</label><input class="input" type="date" id="termEnd-' + esc(term.key) + '" data-term-end="' + esc(term.key) + '" value="' + esc(dateInputValue(term.end)) + '"></div></div>').join("") + "</div>" +
         '<div class="inline" style="margin-top:12px"><button class="btn btn-primary" data-action="save-years">Save term dates</button></div>' +
+        '<div class="form-panel" style="margin-top:12px"><div class="inline"><div class="field"><label for="newTerm">Add term</label><select class="input" id="newTerm">' + TERMS.filter(termKey => !(activeYear.terms || []).some(item => item.key === termKey)).map(termKey => '<option value="' + esc(termKey) + '">' + esc(termLabel(termKey)) + '</option>').join("") + '</select></div><button class="btn btn-primary btn-small" data-action="add-term">Add term</button></div></div>' +
         "</div>" +
         '<div class="card"><div class="card-head"><div><h2>School Years</h2><div class="hint">Shared workspace history.</div></div></div>' +
         '<div class="table-wrap"><table><thead><tr><th>School Year</th><th>Terms</th><th>Status</th><th></th></tr></thead><tbody>' +
         state.years.map(year => "<tr><td>" + esc(year.year) + "</td><td>" + year.terms.length + " terms</td><td>" +
           (year.active ? '<span class="chip">Active</span>' : '<span class="chip neutral">Archived</span>') + "</td><td style=\"text-align:right\">" +
-          (year.active ? "" : '<button class="btn btn-ghost btn-small" data-year="' + esc(year.year) + '">Set active</button>') + "</td></tr>").join("") +
+          (year.active ? "" : '<button class="btn btn-ghost btn-small" data-year="' + esc(year.year) + '">Set active</button>') + ' <button class="btn btn-ghost btn-small" data-edit-year="' + esc(year.year) + '">Edit</button> <button class="btn btn-ghost btn-small" data-del-year="' + esc(year.year) + '">Delete</button>' + "</td></tr>").join("") +
         "</tbody></table></div>" +
         '<div class="form-panel"><div class="inline"><div class="field"><label for="newYear">Add school year</label><input class="input" id="newYear" placeholder="2027–2028"></div><button class="btn btn-primary" data-action="add-year">Add year</button></div></div>' +
         "</div>" +
@@ -1821,6 +1822,9 @@
         await refreshPreview(true);
         render();
       }));
+      host.querySelectorAll("[data-edit-year]").forEach(btn => btn.addEventListener("click", () => editYear(btn.dataset.editYear)));
+      host.querySelectorAll("[data-del-year]").forEach(btn => btn.addEventListener("click", () => deleteYear(btn.dataset.delYear)));
+      host.querySelectorAll("[data-del-term]").forEach(btn => btn.addEventListener("click", () => deleteTerm(btn.dataset.delTerm)));
 
       host.querySelectorAll("[data-activity]").forEach(btn => btn.addEventListener("click", () => {
         const parts = btn.dataset.activity.split("|");
@@ -1873,6 +1877,7 @@
           "toggle-subject-form": () => { state.editSubjectId = null; state.openForm = state.openForm === "subject" ? null : "subject"; render(); },
           "close-form": () => { state.openForm = null; state.editTeacherId = null; state.editSectionId = null; state.editSubjectId = null; render(); },
           "add-year": addYear,
+          "add-term": addTerm,
           "copy-subjects": openCopySubjectsModal,
           "copy-subjects-term": copySubjectsBetweenTerms,
           "dedupe-subjects": dedupeSubjects,
@@ -2291,6 +2296,64 @@
       state.schoolYear = value;
       state.term = "1st";
       await persistYears("School year added");
+      await refreshPreview(true);
+      render();
+    }
+
+    async function editYear(oldYear) {
+      const value = (prompt("Edit school year", oldYear) || "").trim();
+      if (!value || value === oldYear) return;
+      if (state.years.some(year => year.year === value)) { toast("That school year already exists", "warn"); return; }
+      syncTermInputs();
+      const year = state.years.find(item => item.year === oldYear);
+      if (!year) return;
+      year.year = value;
+      if (state.schoolYear === oldYear) state.schoolYear = value;
+      if (year.active) state.years.forEach(item => { item.active = item.year === value; });
+      await persistYears("School year updated");
+      await refreshPreview(true);
+      render();
+    }
+
+    async function deleteYear(yearValue) {
+      if (!confirm("Delete " + yearValue + "?")) return;
+      syncTermInputs();
+      state.years = state.years.filter(year => year.year !== yearValue);
+      if (!state.years.length) {
+        state.schoolYear = "No school year";
+        state.term = "1st";
+      } else if (state.schoolYear === yearValue) {
+        state.years.forEach(year => { year.active = false; });
+        state.years[0].active = true;
+        state.schoolYear = state.years[0].year;
+        state.term = "1st";
+      }
+      await persistYears("School year deleted");
+      await refreshPreview(true);
+      render();
+    }
+
+    async function deleteTerm(key) {
+      syncTermInputs();
+      const year = state.years.find(item => item.active) || state.years[0];
+      if (!year || (year.terms || []).length <= 1) { toast("Keep at least one term", "warn"); return; }
+      year.terms = (year.terms || []).filter(term => term.key !== key);
+      if (state.term === key) state.term = (year.terms[0] && year.terms[0].key) || "1st";
+      await persistYears("Term deleted");
+      await refreshPreview(true);
+      render();
+    }
+
+    async function addTerm() {
+      syncTermInputs();
+      const year = state.years.find(item => item.active) || state.years[0];
+      if (!year) { toast("Add a school year first", "warn"); return; }
+      const select = document.getElementById("newTerm");
+      const key = select ? select.value : "";
+      if (!key) { toast("Choose a term to add", "warn"); return; }
+      if ((year.terms || []).some(term => term.key === key)) { toast("That term already exists", "warn"); return; }
+      year.terms.push({ key: key, start: "", end: "" });
+      await persistYears("Term added");
       await refreshPreview(true);
       render();
     }
