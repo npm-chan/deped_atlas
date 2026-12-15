@@ -946,10 +946,25 @@ var app = {
         try {
           const body = await request.json().catch(() => ({}));
           const workingTerm = storeText(body.workingTerm) || storeText(dataStore.meta && dataStore.meta.term) || "1st";
+          const gradesWithIssues = /* @__PURE__ */ new Set();
+          dataStore.getSubjects().forEach((s) => {
+            if (s.isFridayOnly) {
+              const fp = s.periodAssignments && Array.isArray(s.periodAssignments.Friday) ? s.periodAssignments.Friday : [];
+              if (fp.length === 0) gradesWithIssues.add(Number(s.gradeLevel));
+            }
+          });
+          const existingHgp = new Set((dataStore.hgpSchedules || []).map((h) => Number(h.gradeLevel)));
           for (const g of [7, 8, 9, 10, 11, 12]) {
-            try {
-              await generateSchedule(workingTerm, g);
-            } catch (e) {
+            if (!existingHgp.has(g)) gradesWithIssues.add(g);
+          }
+          if (gradesWithIssues.size > 0) {
+            for (const g of gradesWithIssues) {
+              if (g >= 7 && g <= 12) {
+                try {
+                  await generateSchedule(workingTerm, g);
+                } catch (e) {
+                }
+              }
             }
           }
           const subjects = dataStore.getSubjects();
