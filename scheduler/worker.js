@@ -2597,6 +2597,28 @@ function gradesNeedingGeneration() {
   return grades
 }
 
+function applyGeneratedPeriods(schedules, gradeLevel) {
+  schedules.forEach((record) => {
+    const recDays = record.days || {}
+    Object.keys(recDays).forEach(day => {
+      (recDays[day] || []).forEach(entry => {
+        const subject = entry && entry.subject
+        if (!subject) return
+        if (!subject.periodAssignments) subject.periodAssignments = {}
+        const list = Array.isArray(subject.periodAssignments[day]) ? subject.periodAssignments[day].slice() : []
+        if (!list.includes(entry.period)) list.push(entry.period)
+        subject.periodAssignments[day] = list.sort((a, b) => a - b)
+      })
+    })
+  })
+  const hgpEntries = buildHgpEntries(schedules, gradeLevel)
+  if (hgpEntries.length) {
+    if (!Array.isArray(dataStore.hgpSchedules)) dataStore.hgpSchedules = []
+    dataStore.hgpSchedules = dataStore.hgpSchedules.filter(h => Number(h.gradeLevel) !== Number(gradeLevel))
+    dataStore.hgpSchedules.push(...hgpEntries)
+  }
+}
+
 async function generateSchedule(workingTerm, gradeLevel) {
 // copies from the other terms land in Friday and fill extra periods.
 const allSubjects = (await dataStore.getSubjects())
@@ -3069,30 +3091,9 @@ const counts = {
   unplaced: unplacedByGrade.get(Number(gradeLevel)) || 0
 }
 
-// Persist period assignments derived from the generated schedule so
+// Apply period assignments derived from the generated schedule so
 // policy validation (P4/P5) reflects the real timetable.
-try {
-  schedules.forEach((record) => {
-    const recDays = record.days || {}
-    Object.keys(recDays).forEach(day => {
-      (recDays[day] || []).forEach(entry => {
-        const subject = entry && entry.subject
-        if (!subject) return
-        if (!subject.periodAssignments) subject.periodAssignments = {}
-        const list = Array.isArray(subject.periodAssignments[day]) ? subject.periodAssignments[day].slice() : []
-        if (!list.includes(entry.period)) list.push(entry.period)
-        subject.periodAssignments[day] = list.sort((a, b) => a - b)
-      })
-    })
-  })
-  const hgpPlaced = buildHgpEntries(schedules, gradeLevel)
-  if (hgpPlaced.length) {
-    if (!Array.isArray(dataStore.hgpSchedules)) dataStore.hgpSchedules = []
-    dataStore.hgpSchedules = dataStore.hgpSchedules.filter(h => Number(h.gradeLevel) !== Number(gradeLevel))
-    dataStore.hgpSchedules.push(...hgpPlaced)
-  }
-  await persistAfterChange()
-} catch (e) { /* ignore persistence errors */ }
+applyGeneratedPeriods(schedules, gradeLevel)
 
 return {
   success: true,

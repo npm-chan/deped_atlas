@@ -21,7 +21,7 @@ var app = {
       if (env && env.DB && path.startsWith("/api/")) {
         await loadWorkspace(env);
       }
-      const persistAfterChange2 = async () => {
+      const persistAfterChange = async () => {
         if (!env || !env.DB) return false;
         let actor = "Workspace";
         if (currentUser && currentUser.name) {
@@ -172,7 +172,7 @@ var app = {
           }
           if (validationResult.valid) {
             await integration.saveSubject(newS);
-            if (await persistAfterChange2()) return persistConflictResponse();
+            if (await persistAfterChange()) return persistConflictResponse();
             return new Response(JSON.stringify({
               success: true,
               message: "Subject saved successfully",
@@ -200,7 +200,7 @@ var app = {
         const subjectId = path.replace("/api/subjects/", "");
         try {
           await integration.deleteSubject(subjectId);
-          if (await persistAfterChange2()) return persistConflictResponse();
+          if (await persistAfterChange()) return persistConflictResponse();
           return new Response(JSON.stringify({
             success: true,
             message: "Subject deleted successfully"
@@ -494,7 +494,7 @@ var app = {
           }
           if (validationResult.valid) {
             await integration.saveSubject(subject);
-            if (await persistAfterChange2()) return persistConflictResponse();
+            if (await persistAfterChange()) return persistConflictResponse();
             return new Response(JSON.stringify({
               success: true,
               message: `${action || "saved"} successful`,
@@ -571,7 +571,7 @@ var app = {
             });
           }
           await integration.saveSubject({ ...subject, weeklyMeetings: meetingCount, updatedAt: (/* @__PURE__ */ new Date()).toISOString() });
-          if (await persistAfterChange2()) return persistConflictResponse();
+          if (await persistAfterChange()) return persistConflictResponse();
           return new Response(JSON.stringify({
             success: true,
             message: `Meetings per week set to ${meetingCount} for ${subject.code}`,
@@ -604,14 +604,14 @@ var app = {
         }
         const teacher = { ...body.teacher, id: body.teacher.id || "t-" + Date.now() };
         await integration.saveTeacher(teacher);
-        if (await persistAfterChange2()) return persistConflictResponse();
+        if (await persistAfterChange()) return persistConflictResponse();
         return new Response(JSON.stringify({ success: true, teacher }), {
           headers: { "Content-Type": "application/json", ...corsHeaders }
         });
       }
       if (path.match(/^\/api\/teachers\/[^/]+$/) && method === "DELETE") {
         await integration.deleteTeacher(path.replace("/api/teachers/", ""));
-        if (await persistAfterChange2()) return persistConflictResponse();
+        if (await persistAfterChange()) return persistConflictResponse();
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json", ...corsHeaders }
         });
@@ -634,14 +634,14 @@ var app = {
         }
         const section = { ...body.section, id: body.section.id || "sec-" + Date.now() };
         await integration.saveSection(section);
-        if (await persistAfterChange2()) return persistConflictResponse();
+        if (await persistAfterChange()) return persistConflictResponse();
         return new Response(JSON.stringify({ success: true, section }), {
           headers: { "Content-Type": "application/json", ...corsHeaders }
         });
       }
       if (path.match(/^\/api\/sections\/[^/]+$/) && method === "DELETE") {
         await integration.deleteSection(path.replace("/api/sections/", ""));
-        if (await persistAfterChange2()) return persistConflictResponse();
+        if (await persistAfterChange()) return persistConflictResponse();
         return new Response(JSON.stringify({ success: true }), {
           headers: { "Content-Type": "application/json", ...corsHeaders }
         });
@@ -714,7 +714,7 @@ var app = {
             });
           }
           const gradeStartTimes = await integration.setGradeStartTime(grade, startTime);
-          if (await persistAfterChange2()) return persistConflictResponse();
+          if (await persistAfterChange()) return persistConflictResponse();
           const bell = buildConfiguredBell(settingsStore.get(), grade);
           return new Response(JSON.stringify({
             success: true,
@@ -760,7 +760,7 @@ var app = {
             }
           }
           const assignment = await integration.saveAssignment(sectionId, subjectId, teacherId);
-          if (await persistAfterChange2()) return persistConflictResponse();
+          if (await persistAfterChange()) return persistConflictResponse();
           return new Response(JSON.stringify({ success: true, assignment }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
@@ -777,7 +777,7 @@ var app = {
           const payload = body && (body.snapshot || body.database || body.data || body);
           const fileName = storeText(body && (body.fileName || body.file_name)) || null;
           const imported = dataStore.importSnapshot(payload, fileName);
-          if (await persistAfterChange2()) return persistConflictResponse();
+          if (await persistAfterChange()) return persistConflictResponse();
           return new Response(JSON.stringify({
             success: true,
             message: "Database imported",
@@ -850,7 +850,7 @@ var app = {
               copied += 1;
             });
           });
-          if (await persistAfterChange2()) return persistConflictResponse();
+          if (await persistAfterChange()) return persistConflictResponse();
           return new Response(JSON.stringify({
             success: true,
             copied,
@@ -894,7 +894,7 @@ var app = {
             });
           });
           if (removed > 0) {
-            if (await persistAfterChange2()) return persistConflictResponse();
+            if (await persistAfterChange()) return persistConflictResponse();
           }
           return new Response(JSON.stringify({ success: true, removed, total: dataStore.getSubjects().length }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
@@ -930,7 +930,7 @@ var app = {
             }
           });
           if (changed > 0) {
-            if (await persistAfterChange2()) return persistConflictResponse();
+            if (await persistAfterChange()) return persistConflictResponse();
           }
           return new Response(JSON.stringify({ success: true, changed, total: dataStore.getSubjects().length }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
@@ -1038,7 +1038,7 @@ var app = {
             fixed += 1;
           }
           if (fixed > 0) {
-            if (await persistAfterChange2()) return persistConflictResponse();
+            if (await persistAfterChange()) return persistConflictResponse();
           }
           return new Response(JSON.stringify({ success: true, fixed, total: subjects.length }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
@@ -1074,7 +1074,7 @@ var app = {
           }
           if (label) dataStore.saveActivity({ sectionId, day, period, term, label });
           else dataStore.deleteActivity(sectionId, day, period, term);
-          if (await persistAfterChange2()) return persistConflictResponse();
+          if (await persistAfterChange()) return persistConflictResponse();
           return new Response(JSON.stringify({ success: true, activities: dataStore.getActivities() }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
@@ -1115,7 +1115,7 @@ var app = {
             activeSchoolYear: body.activeSchoolYear,
             activeTerm: body.activeTerm
           });
-          if (await persistAfterChange2()) return persistConflictResponse();
+          if (await persistAfterChange()) return persistConflictResponse();
           return new Response(JSON.stringify({
             success: true,
             years: settings.years,
@@ -1145,7 +1145,7 @@ var app = {
         try {
           const body = await request.json();
           const settings = settingsStore.save(body && body.settings ? body.settings : body);
-          if (await persistAfterChange2()) return persistConflictResponse();
+          if (await persistAfterChange()) return persistConflictResponse();
           return new Response(JSON.stringify({
             success: true,
             settings,
@@ -1169,7 +1169,7 @@ var app = {
         dataStore.hgpSchedules = [];
         dataStore.meta = { importedAt: null, fileName: null, schoolYear: null, term: null, source: null };
         const settings = settingsStore.reset();
-        if (await persistAfterChange2()) return persistConflictResponse();
+        if (await persistAfterChange()) return persistConflictResponse();
         return new Response(JSON.stringify({ success: true, settings, database: dataStore.getMeta() }), {
           headers: { "Content-Type": "application/json", ...corsHeaders }
         });
@@ -1239,7 +1239,7 @@ var app = {
           dataStore.assignments = [];
           dataStore.hgpSchedules = [];
           dataStore.meta = { importedAt: null, fileName: null, schoolYear: null, term: null, source: null };
-          if (await persistAfterChange2()) return persistConflictResponse();
+          if (await persistAfterChange()) return persistConflictResponse();
           return new Response(JSON.stringify({ success: true, archived: { label, summary }, database: dataStore.getMeta() }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
@@ -1268,7 +1268,7 @@ var app = {
             });
           }
           applyWorkspaceSnapshot(JSON.parse(row.snapshot));
-          if (await persistAfterChange2()) return persistConflictResponse();
+          if (await persistAfterChange()) return persistConflictResponse();
           return new Response(JSON.stringify({ success: true, database: dataStore.getMeta() }), {
             headers: { "Content-Type": "application/json", ...corsHeaders }
           });
@@ -2291,6 +2291,27 @@ function gradesNeedingGeneration() {
   }
   return grades;
 }
+function applyGeneratedPeriods(schedules, gradeLevel) {
+  schedules.forEach((record) => {
+    const recDays = record.days || {};
+    Object.keys(recDays).forEach((day) => {
+      (recDays[day] || []).forEach((entry) => {
+        const subject = entry && entry.subject;
+        if (!subject) return;
+        if (!subject.periodAssignments) subject.periodAssignments = {};
+        const list = Array.isArray(subject.periodAssignments[day]) ? subject.periodAssignments[day].slice() : [];
+        if (!list.includes(entry.period)) list.push(entry.period);
+        subject.periodAssignments[day] = list.sort((a, b) => a - b);
+      });
+    });
+  });
+  const hgpEntries = buildHgpEntries(schedules, gradeLevel);
+  if (hgpEntries.length) {
+    if (!Array.isArray(dataStore.hgpSchedules)) dataStore.hgpSchedules = [];
+    dataStore.hgpSchedules = dataStore.hgpSchedules.filter((h) => Number(h.gradeLevel) !== Number(gradeLevel));
+    dataStore.hgpSchedules.push(...hgpEntries);
+  }
+}
 async function generateSchedule(workingTerm, gradeLevel) {
   const allSubjects = (await dataStore.getSubjects()).filter((subject) => !subject.term || String(subject.term) === String(workingTerm));
   const teachers = await dataStore.getTeachers();
@@ -2690,29 +2711,7 @@ async function generateSchedule(workingTerm, gradeLevel) {
     unassigned: countUnassigned(days),
     unplaced: unplacedByGrade.get(Number(gradeLevel)) || 0
   };
-  try {
-    schedules.forEach((record) => {
-      const recDays = record.days || {};
-      Object.keys(recDays).forEach((day) => {
-        (recDays[day] || []).forEach((entry) => {
-          const subject = entry && entry.subject;
-          if (!subject) return;
-          if (!subject.periodAssignments) subject.periodAssignments = {};
-          const list = Array.isArray(subject.periodAssignments[day]) ? subject.periodAssignments[day].slice() : [];
-          if (!list.includes(entry.period)) list.push(entry.period);
-          subject.periodAssignments[day] = list.sort((a, b) => a - b);
-        });
-      });
-    });
-    const hgpPlaced = buildHgpEntries(schedules, gradeLevel);
-    if (hgpPlaced.length) {
-      if (!Array.isArray(dataStore.hgpSchedules)) dataStore.hgpSchedules = [];
-      dataStore.hgpSchedules = dataStore.hgpSchedules.filter((h) => Number(h.gradeLevel) !== Number(gradeLevel));
-      dataStore.hgpSchedules.push(...hgpPlaced);
-    }
-    await persistAfterChange();
-  } catch (e) {
-  }
+  applyGeneratedPeriods(schedules, gradeLevel);
   return {
     success: true,
     schedule: {
