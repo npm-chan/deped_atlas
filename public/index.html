@@ -1015,8 +1015,8 @@
 
       const assignSection = state.sections.find(section => section.id === state.assignSectionId) || state.sections[0] || null;
       const assignSubjects = assignSection
-        ? state.subjects.filter(subject => Number(subject.gradeLevel) === Number(assignSection.grade))
-        : state.subjects;
+        ? state.subjects.filter(subject => Number(subject.gradeLevel) === Number(assignSection.grade) && (!subject.schoolYear || subject.schoolYear === state.schoolYear) && (!subject.term || subject.term === state.term))
+        : state.subjects.filter(subject => (!subject.schoolYear || subject.schoolYear === state.schoolYear) && (!subject.term || subject.term === state.term));
 
       return modeBanner() + '<div class="card">' +
         '<div class="card-head"><div><h2>Faculty Roster</h2><div class="hint">' + state.teachers.length + ' faculty members · ' + summary().hours.toLocaleString() + ' total weekly hours</div></div>' +
@@ -1086,7 +1086,9 @@
       const subjects = (state.subjects || []).filter(subject =>
         Number(subject.gradeLevel) === Number(grade) &&
         String(subject.schoolLevel || "").toUpperCase() === "SHS" &&
-        String(subject.type || "").toLowerCase().startsWith("elective")
+        String(subject.type || "").toLowerCase().startsWith("elective") &&
+        (!subject.schoolYear || subject.schoolYear === state.schoolYear) &&
+        (!subject.term || subject.term === state.term)
       );
       const seen = new Set();
       return subjects
@@ -1103,6 +1105,7 @@
     function scopedSubjects() {
       return state.subjects.filter(subject => {
         if (state.level !== "all" && subject.schoolLevel !== state.level) return false;
+        if (subject.schoolYear && subject.schoolYear !== state.schoolYear) return false;
         if (subject.term && subject.term !== state.term) return false;
         if (!state.query) return true;
         const q = state.query.toLowerCase();
@@ -2056,7 +2059,7 @@
         schoolLevel: document.getElementById("nsLevel").value,
         gradeLevel: Number(document.getElementById("nsGrade").value),
         term: document.getElementById("nsTerm").value,
-        schoolYear: (editing && editing.schoolYear) || "2026-2027",
+        schoolYear: (editing && editing.schoolYear) || state.schoolYear || "2026-2027",
         units: (editing && editing.units) || 10,
         hoursPerWeek: meetings,
         weeklyMeetings: meetings,
