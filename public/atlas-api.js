@@ -3101,8 +3101,10 @@ function repairTeacherGroups(source, workingTerm) {
   });
   return { repaired, changes: repairedChanges, moves };
 }
+var worker_default = { fetch: (request, env) => app.fetch(request, env) };
 export {
   app,
   dataStore,
+  worker_default as default,
   repairTeacherGroups
 };

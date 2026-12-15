@@ -3575,4 +3575,6 @@ function repairTeacherGroups(source, workingTerm) {
 }
 
 
+// Cloudflare needs a handler object as the default export, not a bare function.
+export default { fetch: (request, env) => app.fetch(request, env) }
 export { app, dataStore, repairTeacherGroups }
