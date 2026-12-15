@@ -1310,6 +1310,12 @@ const app = {
             activeSchoolYear: body.activeSchoolYear,
             activeTerm: body.activeTerm
           })
+          // Keep the active workspace meta in sync with the chosen school year/term
+          // so schedule generation and validation only use the active year's subjects.
+          dataStore.meta = Object.assign({}, dataStore.meta || {}, {
+            schoolYear: settings.activeSchoolYear,
+            term: settings.activeTerm
+          })
           if (await persistAfterChange()) return persistConflictResponse()
           return new Response(JSON.stringify({
             success: true,
@@ -2797,8 +2803,11 @@ async function regenerateTimetables(workingTerm) {
 async function generateSchedule(workingTerm, gradeLevel) {
 let ctx = null
 // copies from the other terms land in Friday and fill extra periods.
+const adminSettingsForYear = settingsStore.get()
+const activeSchoolYear = storeText(adminSettingsForYear.activeSchoolYear) || storeText(dataStore.meta && dataStore.meta.schoolYear) || ''
 const allSubjects = (await dataStore.getSubjects())
-  .filter(subject => !subject.term || String(subject.term) === String(workingTerm))
+  .filter(subject => (!subject.term || String(subject.term) === String(workingTerm)) &&
+    (!activeSchoolYear || !subject.schoolYear || String(subject.schoolYear) === activeSchoolYear))
 const teachers = await dataStore.getTeachers()
 const sections = await dataStore.getSections()
 const assignments = dataStore.getAssignments ? await dataStore.getAssignments() : []

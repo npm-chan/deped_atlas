@@ -1002,12 +1002,13 @@
     function renderTeachers() {
       const rows = teacherFiltered();
       const editing = state.editTeacherId ? state.teachers.find(teacher => teacher.id === state.editTeacherId) : null;
+      const activeSubjectIds = new Set(activeSubjects().map(subject => subject.id));
       const assignments = state.assignments.map(item => ({
         item: item,
         section: state.sections.find(section => section.id === item.sectionId),
         subject: state.subjects.find(subject => subject.id === item.subjectId),
         teacher: state.teachers.find(teacher => teacher.id === item.teacherId)
-      })).filter(entry => entry.section && entry.subject && entry.teacher);
+      })).filter(entry => entry.section && entry.subject && entry.teacher && activeSubjectIds.has(entry.subject.id));
 
       const gradeOptions = ['all'].concat(GRADES).map(value =>
         '<option value="' + value + '"' + (String(state.teacherGrade) === String(value) ? " selected" : "") + ">" +
@@ -1236,7 +1237,7 @@
         '<div class="grid g4" style="margin-bottom:14px">' +
           '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Faculty</div><div class="value" style="font-size:22px">' + s.faculty + "</div></div>" +
           '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Sections</div><div class="value" style="font-size:22px">' + s.sections + "</div></div>" +
-          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Subjects</div><div class="value" style="font-size:22px">' + state.subjects.length + "</div></div>" +
+          '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Subjects</div><div class="value" style="font-size:22px">' + activeSubjects().length + "</div></div>" +
           '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Learning Areas</div><div class="value" style="font-size:22px">' + s.areas + "</div></div>" +
         '</div><div class="inline" style="gap:8px"><button class="btn btn-ghost" data-action="csv-faculty">Export Faculty CSV</button>' +
         '<button class="btn btn-ghost" data-action="csv-sections">Export Sections CSV</button>' +
