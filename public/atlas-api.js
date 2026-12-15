@@ -947,6 +947,7 @@ var app = {
           const body = await request.json().catch(() => ({}));
           const workingTerm = storeText(body.workingTerm) || storeText(dataStore.meta && dataStore.meta.term) || "1st";
           const gradesWithIssues = gradesNeedingGeneration();
+          const regenerated = gradesWithIssues.size > 0;
           for (const g of gradesWithIssues) {
             if (g >= 7 && g <= 12) {
               try {
@@ -1037,7 +1038,7 @@ var app = {
             });
             fixed += 1;
           }
-          if (fixed > 0) {
+          if (fixed > 0 || regenerated) {
             if (await persistAfterChange()) return persistConflictResponse();
           }
           return new Response(JSON.stringify({ success: true, fixed, total: subjects.length }), {

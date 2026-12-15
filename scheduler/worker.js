@@ -1085,6 +1085,7 @@ const app = {
           // Only regenerate timetables for grades that actually have
           // missing Friday periods or missing HGP schedules.
           const gradesWithIssues = gradesNeedingGeneration()
+          const regenerated = gradesWithIssues.size > 0
           for (const g of gradesWithIssues) {
             if (g >= 7 && g <= 12) {
               try { await generateSchedule(workingTerm, g) } catch (e) { /* ignore */ }
@@ -1165,7 +1166,7 @@ const app = {
             (dataStore.hgpSchedules || []).forEach(h => { h.period = Math.max(1, Number(h.gradeLevel) - 6) })
             fixed += 1
           }
-          if (fixed > 0) {
+          if (fixed > 0 || regenerated) {
             if (await persistAfterChange()) return persistConflictResponse()
           }
           return new Response(JSON.stringify({ success: true, fixed, total: subjects.length }), {
