@@ -1467,9 +1467,19 @@ var app = {
               fixed += 1;
             }
             if (subject.isFridayOnly) {
-              if (!subject.periodAssignments || !Array.isArray(subject.periodAssignments.Friday) || subject.periodAssignments.Friday.length === 0) {
+              const fp = subject.periodAssignments && Array.isArray(subject.periodAssignments.Friday) ? subject.periodAssignments.Friday.slice().sort((a, b) => a - b) : [];
+              let contiguous = fp.length > 0;
+              for (let i = 1; i < fp.length; i++) {
+                if (fp[i] !== fp[i - 1] + 1) {
+                  contiguous = false;
+                  break;
+                }
+              }
+              if (!contiguous) {
+                const meetings = Math.max(2, Number(subject.weeklyMeetings) || 2);
+                const size = Math.min(meetings, 4);
                 subject.periodAssignments = subject.periodAssignments || {};
-                subject.periodAssignments.Friday = [1, 2];
+                subject.periodAssignments.Friday = Array.from({ length: size }, (_, i) => i + 1);
                 fixed += 1;
               }
             }
