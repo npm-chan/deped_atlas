@@ -1084,22 +1084,10 @@ const app = {
           const workingTerm = storeText(body.workingTerm) || storeText(dataStore.meta && dataStore.meta.term) || '1st'
           // Only regenerate timetables for grades that actually have
           // missing Friday periods or missing HGP schedules.
-          const gradesWithIssues = new Set()
-          dataStore.getSubjects().forEach(s => {
-            if (s.isFridayOnly) {
-              const fp = s.periodAssignments && Array.isArray(s.periodAssignments.Friday) ? s.periodAssignments.Friday : []
-              if (fp.length === 0) gradesWithIssues.add(Number(s.gradeLevel))
-            }
-          })
-          const existingHgp = new Set((dataStore.hgpSchedules || []).map(h => Number(h.gradeLevel)))
-          for (const g of [7, 8, 9, 10, 11, 12]) {
-            if (!existingHgp.has(g)) gradesWithIssues.add(g)
-          }
-          if (gradesWithIssues.size > 0) {
-            for (const g of gradesWithIssues) {
-              if (g >= 7 && g <= 12) {
-                try { await generateSchedule(workingTerm, g) } catch (e) { /* ignore */ }
-              }
+          const gradesWithIssues = gradesNeedingGeneration()
+          for (const g of gradesWithIssues) {
+            if (g >= 7 && g <= 12) {
+              try { await generateSchedule(workingTerm, g) } catch (e) { /* ignore */ }
             }
           }
           const subjects = dataStore.getSubjects()
@@ -2576,6 +2564,39 @@ const dataStore = {
   }
 }
 
+
+function buildHgpEntries(schedules, gradeLevel) {
+  const entries = []
+  const seen = new Set()
+  schedules.forEach((record) => {
+    const recDays = record.days || {}
+    Object.keys(recDays).forEach(day => {
+      (recDays[day] || []).forEach(entry => {
+        if (entry && entry.subject && entry.subject.isHGP && !seen.has(Number(gradeLevel))) {
+          seen.add(Number(gradeLevel))
+          entries.push({ gradeLevel: Number(gradeLevel), day: 'Friday', period: Math.max(1, Number(gradeLevel) - 6), duration: 1 })
+        }
+      })
+    })
+  })
+  return entries
+}
+
+function gradesNeedingGeneration() {
+  const grades = new Set()
+  dataStore.getSubjects().forEach(subject => {
+    if (subject.isFridayOnly) {
+      const fp = subject.periodAssignments && Array.isArray(subject.periodAssignments.Friday) ? subject.periodAssignments.Friday : []
+      if (fp.length === 0) grades.add(Number(subject.gradeLevel))
+    }
+  })
+  const existingHgp = new Set((dataStore.hgpSchedules || []).map(h => Number(h.gradeLevel)))
+  for (const g of [7, 8, 9, 10, 11, 12]) {
+    if (!existingHgp.has(g)) grades.add(g)
+  }
+  return grades
+}
+
 async function generateSchedule(workingTerm, gradeLevel) {
 // copies from the other terms land in Friday and fill extra periods.
 const allSubjects = (await dataStore.getSubjects())
@@ -3064,19 +3085,7 @@ try {
       })
     })
   })
-  const hgpPlaced = []
-  const hgpSeen = new Set()
-  schedules.forEach((record) => {
-    const recDays = record.days || {}
-    Object.keys(recDays).forEach(day => {
-      (recDays[day] || []).forEach(entry => {
-        if (entry && entry.subject && entry.subject.isHGP && !hgpSeen.has(Number(gradeLevel))) {
-          hgpSeen.add(Number(gradeLevel))
-          hgpPlaced.push({ gradeLevel: Number(gradeLevel), day: 'Friday', period: Math.max(1, Number(gradeLevel) - 6), duration: 1 })
-        }
-      })
-    })
-  })
+  const hgpPlaced = buildHgpEntries(schedules, gradeLevel)
   if (hgpPlaced.length) {
     if (!Array.isArray(dataStore.hgpSchedules)) dataStore.hgpSchedules = []
     dataStore.hgpSchedules = dataStore.hgpSchedules.filter(h => Number(h.gradeLevel) !== Number(gradeLevel))
