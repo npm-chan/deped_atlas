@@ -3438,10 +3438,6 @@ function repairTeacherGroups(source, workingTerm) {
   const moves = []
   let repaired = 0
 
-  if (!working.length) {
-    return { repaired: 0, changes: [], moves: [] }
-  }
-
   const DAY_ORDER = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
   const daySet = new Set()
   working.forEach(sched => {
@@ -3575,6 +3571,5 @@ function repairTeacherGroups(source, workingTerm) {
 }
 
 
-// Cloudflare needs a handler object as the default export, not a bare function.
-export default { fetch: (request, env) => app.fetch(request, env) }
+export default app
 export { app, dataStore, repairTeacherGroups }

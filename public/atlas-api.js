@@ -2978,9 +2978,6 @@ function repairTeacherGroups(source, workingTerm) {
   const repairedChanges = [];
   const moves = [];
   let repaired = 0;
-  if (!working.length) {
-    return { repaired: 0, changes: [], moves: [] };
-  }
   const DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
   const daySet = /* @__PURE__ */ new Set();
   working.forEach((sched) => {
@@ -3101,7 +3098,7 @@ function repairTeacherGroups(source, workingTerm) {
   });
   return { repaired, changes: repairedChanges, moves };
 }
-var worker_default = { fetch: (request, env) => app.fetch(request, env) };
+var worker_default = app;
 export {
   app,
   dataStore,
