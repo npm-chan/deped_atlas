@@ -2334,6 +2334,7 @@
     }
 
     async function deleteTerm(key) {
+      if (!confirm("Delete " + termLabel(key) + "?")) return;
       syncTermInputs();
       const year = state.years.find(item => item.active) || state.years[0];
       if (!year || (year.terms || []).length <= 1) { toast("Keep at least one term", "warn"); return; }
