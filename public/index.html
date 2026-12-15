@@ -1178,7 +1178,7 @@
       const names = ["Meetings", "Mon–Thu", "Split", "Friday", "HGP", "JHS CRUD", "SHS term"];
       return modeBanner() + '<div class="card">' +
         '<div class="card-head"><div><h2>Seven-Policy Validation</h2><div class="hint">Checks the active term ' + esc(termLabel(state.term)) + " against all ATLAS policies.</div></div>" +
-        '<button class="btn btn-primary" data-action="validate">Validate Schedule</button> <button class="btn btn-ghost" data-action="auto-fix-conflicts">Auto-fix</button></div>' +
+        '<button class="btn btn-primary" data-action="validate">Validate Schedule</button> <button class="btn btn-ghost" data-action="auto-fix-conflicts">Auto-fix</button> <button class="btn btn-ghost" data-action="auto-fix-conflicts-normalize">Auto-fix (normalize terms)</button></div>' +
         (v ? '<div class="grid g4" style="margin-bottom:14px">' +
           '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Errors</div><div class="value" style="font-size:22px;color:var(--error)">' + esc(v.errors || 0) + "</div></div>" +
           '<div class="kpi" style="box-shadow:none;padding:12px"><div class="label">Warnings</div><div class="value" style="font-size:22px;color:var(--warn)">' + esc(v.warnings || 0) + "</div></div>" +
@@ -1849,6 +1849,7 @@
           "copy-subjects": openCopySubjectsModal,
           "dedupe-subjects": dedupeSubjects,
           "auto-fix-conflicts": autoFixConflicts,
+          "auto-fix-conflicts-normalize": function(){ autoFixConflicts(true); },
           "check-live": checkLive,
           "embed-live": () => { state.live.embedded = true; render(); },
           "import-file": parseImportFile,
@@ -1961,10 +1962,10 @@
       render();
     }
 
-    async function autoFixConflicts() {
+    async function autoFixConflicts(normalizeTerms) {
       setSave("saving");
       try {
-        const res = await post("/admin/auto-fix", { workingTerm: state.term });
+        const res = await post("/admin/auto-fix", { workingTerm: state.term, normalizeTerms: !!normalizeTerms });
         setSave("saved");
         await loadData(true);
         // Re-run validation to refresh the conflicts view

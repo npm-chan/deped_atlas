@@ -1084,6 +1084,7 @@ const app = {
         try {
           const body = await request.json().catch(() => ({}))
           const workingTerm = storeText(body.workingTerm) || storeText(dataStore.meta && dataStore.meta.term) || '1st'
+          const normalizeTerms = !!body.normalizeTerms
           // Only regenerate timetables for grades that actually have
           // missing Friday periods or missing HGP schedules.
           const gradesWithIssues = gradesNeedingGeneration()
@@ -1119,6 +1120,11 @@ const app = {
               }
               // Fix missing term
               if (!storeText(subject.term)) {
+                subject.term = workingTerm
+                fixed += 1
+              }
+              // Optional: normalize term to working term when admin explicitly requests it
+              if (normalizeTerms && storeText(subject.term) && storeText(subject.term) !== workingTerm) {
                 subject.term = workingTerm
                 fixed += 1
               }

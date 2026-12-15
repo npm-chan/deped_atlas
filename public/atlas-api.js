@@ -947,6 +947,7 @@ var app = {
         try {
           const body = await request.json().catch(() => ({}));
           const workingTerm = storeText(body.workingTerm) || storeText(dataStore.meta && dataStore.meta.term) || "1st";
+          const normalizeTerms = !!body.normalizeTerms;
           const gradesWithIssues = gradesNeedingGeneration();
           const regenerated = gradesWithIssues.size > 0;
           for (const g of gradesWithIssues) {
@@ -989,6 +990,10 @@ var app = {
                 }
               }
               if (!storeText(subject.term)) {
+                subject.term = workingTerm;
+                fixed += 1;
+              }
+              if (normalizeTerms && storeText(subject.term) && storeText(subject.term) !== workingTerm) {
                 subject.term = workingTerm;
                 fixed += 1;
               }
