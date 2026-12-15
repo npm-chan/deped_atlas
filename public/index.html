@@ -199,11 +199,11 @@
     .table-note { padding: 8px 10px; font-size: 10.5px; color: var(--muted); display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 
     /* Paper class schedule */
-    .paper { background: #fff; color: #0f172a; border: 1px solid #c3d3df; border-radius: 4px; padding: 10px 10px 16px; }
+    .paper { background: #fff; color: #0f172a; border: 1px solid #c3d3df; border-radius: 4px; padding: 10px 10px 16px; text-align: center; }
     .paper-head { border: 2px solid #10283d; }
     .paper-title { text-align: center; font-family: Georgia, 'Times New Roman', serif; font-weight: 700; font-size: 15px; letter-spacing: .01em; padding: 9px 8px; background: #eef7f8; text-transform: uppercase; }
     .paper-sub { text-align: center; font-size: 10.5px; font-weight: 600; padding: 5px 8px; border-top: 1px solid #10283d; }
-    .paper-meta { font-size: 9.5px; color: #52677a; padding: 5px 4px 8px; }
+    .paper-meta { font-size: 9.5px; color: #52677a; padding: 5px 4px 8px; text-align: center; }
     .paper-band { background: #eef7f8; color: #0f7c86; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 5px 8px; margin: 0 0 0; border: 1px solid #b9cbd8; border-bottom: none; }
     .paper table { width: 100%; border-collapse: collapse; }
     .paper th { background: #f4f8fa; color: #10283d; font-size: 9px; letter-spacing: .06em; border: 1px solid #b9cbd8; padding: 5px; text-align: center; text-transform: uppercase; }
@@ -212,12 +212,15 @@
     .paper tr.break td { background: #e8eef4; font-size: 8px; letter-spacing: .08em; color: #33475b; font-weight: 700; }
     .paper .paper-empty { padding: 40px 16px; text-align: center; color: #52677a; font-size: 12px; }
     .paper .paper-empty.error { color: #b3261e; }
-    .paper-wrap { overflow-x: auto; }
+    .paper-wrap { overflow-x: auto; text-align: center; }
+    .paper-wrap table { margin: 0 auto; }
 
     .paper .tt-subject { display: block; }
     .paper .tt-teacher { display: block; font-size: 7.5px; font-weight: 500; color: #52677a; text-transform: none; letter-spacing: 0; margin-top: 2px; }
     .paper .tt-teacher.warn { color: #b3261e; }
     .paper td.open { color: #7a8fa2; font-size: 8.5px; font-weight: 500; text-transform: none; background: #fbfdfe; }
+    .paper td.open.has-activity { color: #1e3a52; background: #eef6fb; font-weight: 600; }
+    .paper td.open .activity-btn { border: 0; background: transparent; color: inherit; font: inherit; text-align: left; padding: 0; cursor: pointer; width: 100%; }
 
     /* Conflicts */
     .conflict { padding: 10px 12px; border-radius: 7px; background: var(--panel-2); border-left: 3px solid var(--line); margin-bottom: 7px; }
@@ -306,9 +309,15 @@
       body.printing .print-target .card-head, body.printing .print-target .toolbar { display: none !important; }
       body.printing .paper { border: none; }
     }
+    .loading-overlay { position: fixed; inset: 0; background: rgba(15,23,42,.55); display: flex; align-items: center; justify-content: center; z-index: 9999; }
+    .loading-overlay.hidden { display: none; }
+    .loading-card { background: #fff; padding: 22px 28px; border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.2); display: flex; align-items: center; gap: 14px; font-weight: 600; color: #1f2937; }
+    .loading-spinner { width: 26px; height: 26px; border: 3px solid #e5e7eb; border-top-color: #2563eb; border-radius: 50%; animation: spin 0.8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
   </style>
 </head>
 <body>
+  <div id="loadingOverlay" class="loading-overlay"><div class="loading-card"><div class="loading-spinner"></div><span id="loadingText">Loading…</span></div></div>
   <div class="shell">
     <aside class="sidebar">
       <div class="brand">
@@ -425,6 +434,8 @@
       areas: [],
       summary: null,
       bell: [],
+      bells: {},
+      fridayBells: {},
       status: null,
       term: "1st",
       schoolYear: "No school year",
@@ -435,6 +446,7 @@
       sectionGrade: 7,
       teacherGrade: "all",
       assignments: [],
+      activities: [],
       gradeStartTimes: {},
       editTeacherId: null,
       editSectionId: null,
@@ -448,6 +460,7 @@
       teacherLevel: "all",
       saveStatus: "saved",
       openForm: null,
+      selectedGrades: [],
       years: [],
       live: { checked: false, reachable: null, ms: null, embedded: false },
       imported: { snapshot: null, fileName: "", counts: null, error: "", importing: false },
@@ -459,6 +472,14 @@
       settings: null,
       tourStep: 0
     };
+
+    // Keep the grades picked in the Generate schedules modal after a reload.
+    try {
+      const savedGrades = JSON.parse(localStorage.getItem("atlas.selectedGrades") || "[]");
+      if (Array.isArray(savedGrades)) {
+        state.selectedGrades = savedGrades.map(Number).filter(grade => GRADES.includes(grade));
+      }
+    } catch (error) { /* storage unavailable */ }
 
     /* ---------- helpers ---------- */
 
@@ -544,8 +565,25 @@
       text.textContent = mode === "checking" ? "Checking…" : mode === "online" ? "Online · synced" : mode === "empty" ? "No database" : "API unreachable";
     }
 
+    function visibleSections() {
+      if (!state.selectedGrades.length) return state.sections;
+      const chosen = state.sections.filter(section => state.selectedGrades.includes(Number(section.grade)));
+      return chosen.length ? chosen : state.sections;
+    }
     function currentSection() {
-      return state.sections.find(section => section.id === state.sectionId) || state.sections[0] || null;
+      const list = visibleSections();
+      return list.find(section => section.id === state.sectionId) || list[0] || null;
+    }
+    // A saved grade choice can point to grades that have no sections in this
+    // workspace (for example after an import). Drop those choices so the
+    // schedule is never left with an empty grade list.
+    function pruneSelectedGrades() {
+      if (!state.selectedGrades.length || !state.sections.length) return;
+      const available = new Set(state.sections.map(section => Number(section.grade)));
+      const kept = state.selectedGrades.filter(grade => available.has(grade));
+      if (kept.length === state.selectedGrades.length) return;
+      state.selectedGrades = kept;
+      try { localStorage.setItem("atlas.selectedGrades", JSON.stringify(kept)); } catch (error) { /* storage unavailable */ }
     }
     function currentGenerated() {
       const section = currentSection();
@@ -562,14 +600,26 @@
 
     /* ---------- data ---------- */
 
+    function showLoading(text) {
+      const overlay = document.getElementById("loadingOverlay");
+      const label = document.getElementById("loadingText");
+      if (label && text) label.textContent = text;
+      if (overlay) overlay.classList.remove("hidden");
+    }
+    function hideLoading() {
+      const overlay = document.getElementById("loadingOverlay");
+      if (overlay) overlay.classList.add("hidden");
+    }
+
     async function loadData(silent) {
+      if (!silent) showLoading("Refreshing workspace…");
       setMode("checking");
       setSave("saving");
       const results = await Promise.allSettled([
         api("/health"), api("/subjects"), api("/teachers"), api("/sections"),
         api("/learning-areas"), api("/summary"), api("/config"), api("/policies/status"), api("/bell-schedule"),
         api("/assignments"), api("/admin/grade-start-times"), api("/admin/dataset"), api("/admin/settings"),
-        api("/admin/history"), api("/admin/members"), api("/admin/archive")
+        api("/admin/history"), api("/admin/members"), api("/admin/archive"), api("/admin/years"), api("/activities")
       ]);
       const value = index => results[index].status === "fulfilled" ? results[index].value : null;
 
@@ -583,9 +633,16 @@
       state.status = value(7);
       state.bell = (value(8) && value(8).bellSchedule) || [];
       state.assignments = (value(9) && value(9).assignments) || [];
+      state.activities = (value(17) && value(17).activities) || [];
       state.gradeStartTimes = (value(10) && value(10).gradeStartTimes) || {};
       state.dataset = (value(11) && value(11).database) || null;
       state.settings = (value(12) && value(12).settings) || state.settings;
+      const yearPayload = value(16);
+      if (yearPayload && Array.isArray(yearPayload.years) && yearPayload.years.length) {
+        state.years = yearPayload.years;
+        state.schoolYear = yearPayload.activeSchoolYear || state.schoolYear;
+        state.term = yearPayload.activeTerm || state.term;
+      }
       state.history = (value(13) && value(13).entries) || [];
       state.members = (value(14) && value(14).members) || [];
       state.archives = (value(15) && value(15).archives) || [];
@@ -597,16 +654,22 @@
       state.sections = (sectionPayload && sectionPayload.sections) || [];
       state.areas = (areaPayload && areaPayload.areas) || [];
       state.sectionSchedules = {};
-
-      if (!state.sectionId && state.sections.length) state.sectionId = state.sections[0].id;
+      state.bells = {};
+      state.fridayBells = {};
+      pruneSelectedGrades();
+      const shownSections = visibleSections();
+      if (!state.sectionId || !shownSections.some(section => section.id === state.sectionId)) {
+        state.sectionId = shownSections[0] ? shownSections[0].id : null;
+      }
       if (!state.assignSectionId && state.sections.length) state.assignSectionId = state.sections[0].id;
       if (!state.assignTeacherId && state.teachers.length) state.assignTeacherId = state.teachers[0].id;
       setMode(online ? (health.mode === "empty" ? "empty" : "online") : "offline");
       setSave(online ? "saved" : "failed");
 
       if (!state.generated && state.sections.length) await refreshPreview(true);
+      await ensureSectionBell(currentSection());
       render();
-      if (!silent) toast("Workspace refreshed");
+      if (!silent) { hideLoading(); toast("Workspace refreshed"); }
     }
 
     async function refreshPreview(silent) {
@@ -622,6 +685,11 @@
         if (payload && payload.schedule && payload.schedule.bellSchedule) state.bell = payload.schedule.bellSchedule;
         const map = {};
         ((payload && payload.sectionSchedules) || []).forEach(item => { if (item && item.section) map[item.section.id] = item; });
+        if (state.selectedGrades.length) {
+          Object.keys(map).forEach(id => {
+            if (!state.selectedGrades.includes(Number(map[id].section.grade))) delete map[id];
+          });
+        }
         state.sectionSchedules = map;
       } catch (error) {
         state.generated = { error: error.message };
@@ -645,9 +713,21 @@
       return { core: core, friday: friday };
     }
 
-    function paperCell(entry, openTime) {
+    function activityFor(sectionId, day, period) {
+      if (!sectionId) return null;
+      return (state.activities || []).find(item => item.sectionId === sectionId &&
+        item.day === day && Number(item.period) === Number(period) && (item.term || state.term) === state.term) || null;
+    }
+
+    function paperCell(entry, openTime, sectionId, day, period) {
       const arr = Array.isArray(entry) ? entry : (entry ? [entry] : []);
-      if (!arr.length) return openTime ? '<td class="open">Open time</td>' : '<td class="empty">—</td>';
+      if (!arr.length) {
+        if (!openTime) return '<td class="empty">—</td>';
+        if (!sectionId) return '<td class="open">Open time</td>';
+        const activity = activityFor(sectionId, day, period);
+        return '<td class="open' + (activity ? ' has-activity' : '') + '"><button type="button" class="activity-btn" data-activity="' + esc(sectionId + "|" + day + "|" + period) + '">' +
+          (activity ? esc(activity.label) : "Open time · + Add activity") + '</button></td>';
+      }
       const lines = arr.map(item => {
         const subject = item.subject || {};
         const teacher = subject.teacherName
@@ -678,18 +758,22 @@
       if (!generated) return '<div class="paper">' + head + meta + '<div class="paper-empty">Select a section to preview its class schedule.</div></div>';
       if (generated.error) return '<div class="paper">' + head + meta + '<div class="paper-empty error">' + esc(generated.error) + "</div></div>";
 
-      const bell = generated.bellSchedule || state.bell || [];
+      const schedule = generated.schedule || {};
+      // Each section keeps its own bell: grade, program and shift decide the
+      // periods, breaks and Open Time row.
+      const sectionKey = section ? bellKey(section) : "";
+      const bell = (sectionKey && state.bells[sectionKey]) || schedule.bellSchedule || generated.bellSchedule || state.bell || [];
       const maps = schedMaps(generated);
       const timeLabel = row => (row.period ? "P" + row.period + " · " : "") + row.start + " – " + row.end;
 
-      const fridayBell = generated.fridayBellSchedule || bell;
+      const fridayBell = (sectionKey && state.fridayBells[sectionKey]) || schedule.fridayBellSchedule || generated.fridayBellSchedule || bell;
       const coreRows = bell.map(row => row.break
         ? '<tr class="break"><td class="time">' + esc(timeLabel(row)) + '</td><td colspan="4">' + esc(row.label || "Break") + "</td></tr>"
-        : "<tr><td class=\"time\">" + esc(timeLabel(row)) + "</td>" + TT_DAYS.map(day => paperCell(maps.core[day + ":" + row.period], row.openTime)).join("") + "</tr>"
+        : "<tr><td class=\"time\">" + esc(timeLabel(row)) + "</td>" + TT_DAYS.map(day => paperCell(maps.core[day + ":" + row.period], row.openTime, section && section.id, day, row.period)).join("") + "</tr>"
       ).join("");
       const fridayRows = fridayBell.map(row => row.break
         ? '<tr class="break"><td class="time">' + esc(timeLabel(row)) + '</td><td>' + esc(row.label || "Break") + "</td></tr>"
-        : '<tr><td class="time">' + esc(timeLabel(row)) + "</td>" + paperCell(maps.friday[row.period], row.openTime) + "</tr>"
+        : '<tr><td class="time">' + esc(timeLabel(row)) + "</td>" + paperCell(maps.friday[row.period], row.openTime, section && section.id, "Friday", row.period) + "</tr>"
       ).join("");
 
       return '<div class="paper">' + head + meta +
@@ -733,6 +817,7 @@
       };
       document.getElementById("view").innerHTML = (renderers[state.view] || renderDashboard)();
       bindView();
+      try { localStorage.setItem("atlas.view", state.view); localStorage.setItem("atlas.sectionId", state.sectionId || ""); } catch (error) { /* storage unavailable */ }
     }
 
     function modeBanner() {
@@ -790,11 +875,15 @@
           '<div class="card-head">' +
             '<div><h2>Weekly Timetable Preview</h2><div class="hint">Preview the selected section\'s Monday–Thursday and Friday schedules separately. Generate a schedule to assign teachers; use View Classroom Schedule for editing and printing.</div></div>' +
             '<div class="field" style="min-width:230px;margin:0"><label for="previewSection">Section</label><select class="input" id="previewSection">' +
-              state.sections.map(item => '<option value="' + esc(item.id) + '"' + (section && item.id === section.id ? " selected" : "") + ">" + esc(sectionLine(item)) + "</option>").join("") +
+              visibleSections().map(item => '<option value="' + esc(item.id) + '"' + (section && item.id === section.id ? " selected" : "") + ">" + esc(sectionLine(item)) + "</option>").join("") +
             "</select></div>" +
           "</div>" +
           paperSchedule(currentGenerated(), section) +
         "</div>";
+    }
+
+    function dateInputValue(value) {
+      return /^\d{4}-\d{2}-\d{2}$/.test(String(value || "")) ? String(value) : "";
     }
 
     function renderYears() {
@@ -805,11 +894,13 @@
           '<div class="form-panel"><div class="inline"><div class="field"><label for="newYear">Add school year</label><input class="input" id="newYear" placeholder="2027–2028"></div><button class="btn btn-primary" data-action="add-year">Add year</button></div></div></div>';
       }
       return '<div class="card">' +
-        '<div class="card-head"><div><h2>Active School Year</h2><div class="hint">The active term is used for validation and schedule generation.</div></div><span class="chip">' + esc(activeYear.year) + "</span></div>" +
+        '<div class="card-head"><div><h2>Active School Year</h2><div class="hint">Set the start and end date of each term. The active term is used for validation and schedule generation.</div></div><span class="chip">' + esc(activeYear.year) + "</span></div>" +
         '<div class="grid g4">' + activeYear.terms.map(term =>
           '<div class="card" style="margin:0;box-shadow:none"><div class="card-head" style="margin-bottom:8px"><h2 style="font-size:12.5px">' + esc(termLabel(term.key)) + "</h2>" +
           (term.key === state.term ? '<span class="chip">Active</span>' : '<button class="btn btn-ghost btn-small" data-term="' + esc(term.key) + '">Set active</button>') + "</div>" +
-          '<div class="tiny muted">Start: ' + esc(term.start) + "<br>End: " + esc(term.end) + "</div></div>").join("") + "</div>" +
+          '<div class="field" style="margin-bottom:8px"><label for="termStart-' + esc(term.key) + '">Start date</label><input class="input" type="date" id="termStart-' + esc(term.key) + '" data-term-start="' + esc(term.key) + '" value="' + esc(dateInputValue(term.start)) + '"></div>' +
+          '<div class="field"><label for="termEnd-' + esc(term.key) + '">End date</label><input class="input" type="date" id="termEnd-' + esc(term.key) + '" data-term-end="' + esc(term.key) + '" value="' + esc(dateInputValue(term.end)) + '"></div></div>').join("") + "</div>" +
+        '<div class="inline" style="margin-top:12px"><button class="btn btn-primary" data-action="save-years">Save term dates</button></div>' +
         "</div>" +
         '<div class="card"><div class="card-head"><div><h2>School Years</h2><div class="hint">Shared workspace history.</div></div></div>' +
         '<div class="table-wrap"><table><thead><tr><th>School Year</th><th>Terms</th><th>Status</th><th></th></tr></thead><tbody>' +
@@ -962,9 +1053,29 @@
         }).join("") + "</tbody></table></div></div>";
     }
 
+    function electiveSubjectOptions(grade, selected) {
+      const codes = new Set((selected || []).map(value => String(value).trim().toUpperCase()));
+      const subjects = (state.subjects || []).filter(subject =>
+        Number(subject.gradeLevel) === Number(grade) &&
+        String(subject.schoolLevel || "").toUpperCase() === "SHS" &&
+        String(subject.type || "").toLowerCase().startsWith("elective")
+      );
+      const seen = new Set();
+      return subjects
+        .filter(subject => { const key = String(subject.code || "").trim().toUpperCase(); if (seen.has(key)) return false; seen.add(key); return true; })
+        .map(subject => '<option value="' + esc(subject.code) + '"' + (codes.has(String(subject.code).trim().toUpperCase()) ? " selected" : "") + '>' + esc(subject.code) + ' — ' + esc(subject.name) + '</option>')
+        .join("");
+    }
+
+    function classificationOptions(level, selected) {
+      const opts = level === "SHS" ? ["Core", "Electives", "Specialized"] : ["Regular", "Specialized"];
+      return opts.map(value => '<option' + (String(selected || "").toLowerCase() === value.toLowerCase() ? " selected" : "") + '>' + value + '</option>').join("");
+    }
+
     function scopedSubjects() {
       return state.subjects.filter(subject => {
         if (state.level !== "all" && subject.schoolLevel !== state.level) return false;
+        if (subject.term && subject.term !== state.term) return false;
         if (!state.query) return true;
         const q = state.query.toLowerCase();
         return ((subject.code || "") + " " + (subject.name || "")).toLowerCase().includes(q);
@@ -973,7 +1084,7 @@
 
     function subjectRow(subject) {
       return "<tr><td><span class=\"code\">" + esc(subject.code) + "</span></td><td>" + esc(subject.name) + (subject.isHGP ? ' <span class="chip info">HGP</span>' : "") +
-        "</td><td>" + esc(termLabel(subject.term)) + "</td><td>" + esc(subject.weeklyMeetings) +
+        "</td><td>" + esc(subject.type || (subject.schoolLevel === "SHS" ? "Core" : "Regular")) + "</td><td>" + esc(termLabel(subject.term)) + "</td><td>" + esc(subject.weeklyMeetings) +
         "</td><td>" + (subject.isFridayOnly ? '<span class="chip warning">Friday</span>' : '<span class="chip">Mon–Thu</span>') +
         '</td><td class="actions"><button class="btn btn-ghost btn-small" data-edit-subject="' + esc(subject.id) + '">Edit</button> <button class="btn btn-danger btn-small" data-del-subject="' + esc(subject.id) + '">Delete</button></td></tr>';
     }
@@ -990,11 +1101,14 @@
         '<div class="card-head"><div><h2>Subject Catalog</h2><div class="hint">Subjects are grouped by grade level · ' + rows.length + ' shown</div></div>' +
         '<div class="toolbar"><select class="input" id="levelFilter" style="width:auto"><option value="all">All levels</option><option value="JHS"' + (state.level === "JHS" ? " selected" : "") + '>JHS</option><option value="SHS"' + (state.level === "SHS" ? " selected" : "") + '>SHS</option></select>' +
         '<input class="input" id="subjectSearch" placeholder="Search code or name" value="' + esc(state.query) + '" style="width:180px">' +
+        '<button class="btn btn-ghost" data-action="copy-subjects">Copy subjects</button>' +
+        '<button class="btn btn-ghost" data-action="dedupe-subjects">Remove duplicates</button>' +
         '<button class="btn btn-primary" data-action="toggle-subject-form">Add subject</button></div></div>' +
         (state.openForm === "subject" ? '<div class="form-panel"><div class="card-head" style="padding:0 0 8px"><div><h2 style="font-size:16px">' + (editing ? "Edit subject" : "New subject") + '</h2><div class="hint">Code, grade and meetings drive the weekly schedule.</div></div></div><div class="grid g3">' +
           '<div class="field"><label for="nsCode">Code</label><input class="input" id="nsCode" value="' + esc(draft.code || "") + '" placeholder="ENG9"></div>' +
           '<div class="field"><label for="nsName">Name</label><input class="input" id="nsName" value="' + esc(draft.name || "") + '" placeholder="English 9"></div>' +
           '<div class="field"><label for="nsLevel">School level</label><select class="input" id="nsLevel">' + ["JHS", "SHS"].map(value => '<option' + (value === draft.schoolLevel ? " selected" : "") + ">" + value + "</option>").join("") + "</select></div>" +
+          '<div class="field"><label for="nsType">Classification</label><select class="input" id="nsType">' + classificationOptions(draft.schoolLevel, draft.type) + "</select></div>" +
           '<div class="field"><label for="nsGrade">Grade</label><select class="input" id="nsGrade">' + GRADES.map(grade => '<option' + (Number(draft.gradeLevel) === grade ? " selected" : "") + ">" + grade + "</option>").join("") + "</select></div>" +
           '<div class="field"><label for="nsMeetings">Meetings / week</label><input class="input" id="nsMeetings" type="number" min="1" max="12" value="' + esc(draft.weeklyMeetings || 4) + '"></div>' +
           '<div class="field"><label for="nsTerm">Term</label><select class="input" id="nsTerm">' + TERMS.map(term => '<option value="' + term + '"' + ((draft.term || state.term) === term ? " selected" : "") + ">" + termLabel(term) + "</option>").join("") + "</select></div>" +
@@ -1005,7 +1119,7 @@
         (groups.length ? groups.map(group =>
           '<div class="card"><div class="card-head"><div><h2>Grade ' + group.grade + '</h2><div class="hint">' +
             (group.grade >= 11 ? "Senior High School" : "Junior High School") + " · " + group.list.length + " subject" + (group.list.length === 1 ? "" : "s") +
-          '</div></div></div><div class="table-wrap"><table><thead><tr><th>Code</th><th>Subject</th><th>Term</th><th>Meetings</th><th>Pattern</th><th class="actions"></th></tr></thead><tbody>' +
+          '</div></div></div><div class="table-wrap"><table><thead><tr><th>Code</th><th>Subject</th><th>Classification</th><th>Term</th><th>Meetings</th><th>Pattern</th><th class="actions"></th></tr></thead><tbody>' +
           group.list.map(subjectRow).join("") + "</tbody></table></div></div>").join("")
           : '<div class="card"><div class="empty">No subjects match this filter.</div></div>');
     }
@@ -1033,10 +1147,12 @@
           '<div class="field"><label for="secRoom">Room</label><input class="input" id="secRoom" value="' + esc(draft.room || "") + '" placeholder="Room 7-H"></div>' +
           '<div class="field"><label for="secShift">Shift</label><select class="input" id="secShift">' + ["Morning", "Afternoon"].map(value => '<option' + (value === draft.shift ? " selected" : "") + ">" + value + "</option>").join("") + "</select></div>" +
           '<div class="field" id="secStrandField"' + (Number(draft.grade) <= 10 ? ' style="display:none"' : '') + '><label for="secStrand">Strand (SHS)</label><input class="input" id="secStrand" value="' + esc(draft.strand || "") + '" placeholder="GAS"></div>' +
+          '<div class="field" id="secElectivesField"' + (Number(draft.grade) <= 10 ? ' style="display:none"' : '') + '><label for="secElectives">Electives (SHS)</label><select class="input" id="secElectives" multiple size="5">' + electiveSubjectOptions(draft.grade, draft.electiveCodes) + "</select><div class=\"tiny muted\">Hold Ctrl/Cmd to pick several.</div></div>" +
           '</div><div style="display:flex;gap:8px"><button class="btn btn-primary" data-action="save-section">' + (editing ? "Save changes" : "Save section") + '</button><button class="btn btn-ghost" data-action="close-form">Cancel</button></div></div>' : "") +
-        '<div class="table-wrap"><table><thead><tr><th>Section</th><th>Grade</th><th>Level</th><th>Type</th><th>Adviser</th><th>Room</th><th>Shift</th><th>Strand</th><th class="actions"></th></tr></thead><tbody>' +
+        '<div class="table-wrap"><table><thead><tr><th>Section</th><th>Grade</th><th>Level</th><th>Type</th><th>Adviser</th><th>Room</th><th>Shift</th><th>Strand</th><th>Electives</th><th class="actions"></th></tr></thead><tbody>' +
         (rows.map(section => "<tr><td><strong>" + esc(section.name) + "</strong></td><td>" + esc(section.grade) + "</td><td>" + esc(section.schoolLevel) +
           "</td><td>" + esc(section.program || "Regular") + "</td><td>" + esc(section.adviserName) + "</td><td>" + esc(section.room) + "</td><td>" + esc(section.shift) + "</td><td>" + esc(section.strand || "—") +
+          "</td><td>" + esc((section.electiveCodes || []).join(", ") || "—") +
           '</td><td class="actions"><button class="btn btn-ghost btn-small" data-edit-section="' + esc(section.id) + '">Edit</button> <button class="btn btn-danger btn-small" data-del-section="' + esc(section.id) + '">Delete</button></td></tr>').join("") ||
           '<tr><td colspan="9" class="empty">No sections for Grade ' + grade + ".</td></tr>") +
         '</tbody></table></div><div class="table-note"><span>Grade ' + grade + " · " + rows.length + ' sections</span><span>Selected grade controls this list</span></div></div>';
@@ -1049,8 +1165,8 @@
       return modeBanner() + '<div class="card print-target">' +
         '<div class="card-head"><div><h2>Classroom Schedule</h2><div class="hint">' + (section ? esc(sectionLine(section)) + " · Adviser " + esc(section.adviserName) : "No section selected") + "</div></div>" +
         '<div class="toolbar"><div class="field" style="min-width:220px;margin:0"><label for="classSection">Section</label><select class="input" id="classSection">' +
-          state.sections.map(item => '<option value="' + esc(item.id) + '"' + (section && item.id === section.id ? " selected" : "") + ">" + esc(sectionLine(item)) + "</option>").join("") +
-        '</select></div><button class="btn btn-primary" data-action="generate">Generate</button><button class="btn btn-ghost" data-action="print">Print</button></div></div>' +
+          visibleSections().map(item => '<option value="' + esc(item.id) + '"' + (section && item.id === section.id ? " selected" : "") + ">" + esc(sectionLine(item)) + "</option>").join("") +
+        '</select></div><button class="btn btn-primary" data-action="generate-schedules">Generate</button><button class="btn btn-ghost" data-action="print">Print</button></div></div>' +
         paperSchedule(generated, section) +
         (counts ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px"><span class="chip neutral">' + esc(counts.placed) + ' placements</span><span class="chip neutral">' + esc(counts.subjects) + ' subjects</span><span class="chip neutral">' + esc(termLabel(state.generatedTerm || state.term)) + '</span><span class="chip info">Generated for Grade ' + esc(section ? section.grade : "") + "</span></div>" : "") +
         conflictList(state.generated) +
@@ -1148,12 +1264,12 @@
           { id: "group-b", name: "Group B", grades: [9, 10, 12], morning: { after: 3, duration: 20 }, lunch: { after: 5, duration: 40 }, afternoon: { after: 0, duration: 0 } }
         ],
         grades: {
-          7: Object.assign({}, wholeDay, { breakGroup: "group-a" }),
-          8: Object.assign({}, wholeDay, { breakGroup: "group-a" }),
+          7: Object.assign({}, wholeDay, { classEnd: "15:45", breakGroup: "group-a" }),
+          8: Object.assign({}, wholeDay, { classEnd: "15:45", breakGroup: "group-a" }),
           9: Object.assign({}, wholeDay, { breakGroup: "group-b" }),
           10: Object.assign({}, wholeDay, { breakGroup: "group-b" }),
-          11: { classStart: "06:00", classEnd: "18:00", amStart: "06:00", amEnd: "11:30", pmStart: "12:00", pmEnd: "17:30", periods: 7, periodLength: 60, breakGroup: "group-a" },
-          12: Object.assign({}, wholeDay, { breakGroup: "group-b" })
+          11: { classStart: "06:00", classEnd: "18:00", amStart: "06:00", amEnd: "14:45", pmStart: "12:00", pmEnd: "20:45", periods: 7, periodLength: 60, breakGroup: "group-a" },
+          12: Object.assign({}, wholeDay, { classEnd: "15:45", breakGroup: "group-b" })
         },
         specialOffsets: { RFS: 30, "ESPS/STEP": 30 },
         fridayPrograms: defaultFridayProgramsClient()
@@ -1660,20 +1776,29 @@
         state.editTeacherId = null;
         render();
         if (btn.dataset.run === "validate") validatePolicies();
-        if (btn.dataset.run === "generate-class") { state.view = "classroom"; render(); refreshPreview(false); }
+        if (btn.dataset.run === "generate-class") { state.view = "classroom"; render(); openGenerateModal(); }
       }));
       host.querySelectorAll("[data-term]").forEach(btn => btn.addEventListener("click", async () => {
+        syncTermInputs();
         state.term = btn.dataset.term;
+        await persistYears("Active term set to " + termLabel(state.term));
         await refreshPreview(true);
         render();
-        toast("Active term set to " + termLabel(state.term));
       }));
-      host.querySelectorAll("[data-year]").forEach(btn => btn.addEventListener("click", () => {
+      host.querySelectorAll("[data-year]").forEach(btn => btn.addEventListener("click", async () => {
+        syncTermInputs();
         state.years.forEach(year => { year.active = year.year === btn.dataset.year; });
         state.schoolYear = btn.dataset.year;
+        state.term = "1st";
+        await persistYears("Active school year set to " + btn.dataset.year);
+        await refreshPreview(true);
         render();
       }));
 
+      host.querySelectorAll("[data-activity]").forEach(btn => btn.addEventListener("click", () => {
+        const parts = btn.dataset.activity.split("|");
+        openActivityModal(parts[0], parts[1], Number(parts[2]));
+      }));
       host.querySelectorAll("[data-shift]").forEach(btn => btn.addEventListener("click", () => toggleShifting(Number(btn.dataset.shift))));
       host.querySelectorAll("[data-remove-group]").forEach(btn => btn.addEventListener("click", () => removeBreakGroup(btn.dataset.removeGroup)));
       host.querySelectorAll("[data-del-subject]").forEach(btn => btn.addEventListener("click", () => deleteSubject(btn.dataset.delSubject)));
@@ -1707,6 +1832,8 @@
         const action = btn.dataset.action;
         const handler = {
           "generate": () => refreshPreview(false),
+          "generate-schedules": openGenerateModal,
+          "save-years": saveYears,
           "print": printSchedule,
           "validate": validatePolicies,
           "set-meetings": setMeetings,
@@ -1719,6 +1846,8 @@
           "toggle-subject-form": () => { state.editSubjectId = null; state.openForm = state.openForm === "subject" ? null : "subject"; render(); },
           "close-form": () => { state.openForm = null; state.editTeacherId = null; state.editSectionId = null; state.editSubjectId = null; render(); },
           "add-year": addYear,
+          "copy-subjects": openCopySubjectsModal,
+          "dedupe-subjects": dedupeSubjects,
           "check-live": checkLive,
           "embed-live": () => { state.live.embedded = true; render(); },
           "import-file": parseImportFile,
@@ -1755,8 +1884,25 @@
       };
 
       bindChange("logoFile", uploadLogo);
-      bindChange("previewSection", () => { state.sectionId = formValue("previewSection"); if (state.sectionSchedules && state.sectionSchedules[state.sectionId]) render(); else refreshPreview(false); });
-      bindChange("classSection", () => { state.sectionId = formValue("classSection"); if (state.sectionSchedules && state.sectionSchedules[state.sectionId]) render(); else refreshPreview(false); });
+      bindChange("nsLevel", () => {
+        const typeSelect = document.getElementById("nsType");
+        if (!typeSelect) return;
+        const selected = typeSelect.value;
+        typeSelect.innerHTML = classificationOptions(document.getElementById("nsLevel").value, selected);
+        // Keep a valid value if the old one is not in the new list.
+        if (!Array.from(typeSelect.options).some(option => option.value === typeSelect.value)) {
+          typeSelect.value = typeSelect.options[0] ? typeSelect.options[0].value : "";
+        }
+      });
+      const selectSection = async id => {
+        state.sectionId = id;
+        const section = currentSection();
+        await ensureSectionBell(section);
+        if (section && state.sectionSchedules && state.sectionSchedules[section.id]) render();
+        else await refreshPreview(false);
+      };
+      bindChange("previewSection", () => selectSection(formValue("previewSection")));
+      bindChange("classSection", () => selectSection(formValue("classSection")));
       bindChange("levelFilter", () => { state.level = formValue("levelFilter"); render(); });
       bindChange("teacherGrade", () => { state.teacherGrade = formValue("teacherGrade"); render(); });
       bindChange("sectionGrade", () => { state.sectionGrade = Number(formValue("sectionGrade")); render(); });
@@ -1765,8 +1911,12 @@
         const jhs = grade <= 10;
         const pf = document.getElementById("secProgramField");
         const sf = document.getElementById("secStrandField");
+        const ef = document.getElementById("secElectivesField");
         if (pf) pf.style.display = jhs ? "" : "none";
         if (sf) sf.style.display = jhs ? "none" : "";
+        if (ef) ef.style.display = jhs ? "none" : "";
+        const es = document.getElementById("secElectives");
+        if (es) es.innerHTML = electiveSubjectOptions(grade, []);
       });
       bindChange("assignSection", () => {
         state.assignSectionId = formValue("assignSection");
@@ -1835,7 +1985,7 @@
         id: editing ? editing.id : "subj-" + Date.now(),
         code: (document.getElementById("nsCode").value || "").trim().toUpperCase(),
         name: (document.getElementById("nsName").value || "").trim(),
-        type: (editing && editing.type) || "CORE",
+        type: document.getElementById("nsType").value,
         schoolLevel: document.getElementById("nsLevel").value,
         gradeLevel: Number(document.getElementById("nsGrade").value),
         term: document.getElementById("nsTerm").value,
@@ -1859,6 +2009,20 @@
       }
     }
 
+    async function dedupeSubjects() {
+      if (!confirm("Remove duplicate subjects (same code, grade and term)?")) return;
+      setSave("saving");
+      try {
+        const res = await post("/admin/dedupe-subjects", {});
+        setSave("saved");
+        toast("Removed " + (res.removed || 0) + " duplicate subject(s)");
+        await loadData(true);
+      } catch (error) {
+        setSave("failed");
+        toast("Dedupe failed: " + error.message, "error");
+      }
+    }
+
     async function deleteSubject(id) {
       if (!confirm("Delete this subject from the catalog?")) return;
       try {
@@ -1867,6 +2031,66 @@
         toast("Subject deleted");
         await loadData(true);
       } catch (error) { toast("Delete failed: " + error.message, "error"); }
+    }
+
+    function openActivityModal(sectionId, day, period) {
+      const existing = activityFor(sectionId, day, period);
+      openModal("Open time activity", '<div class="hint">' + esc(day) + " · P" + esc(period) + " · " + esc(termLabel(state.term)) + '</div>' +
+        '<div class="field" style="margin-top:10px"><label for="activityLabel">Activity</label><input class="input" id="activityLabel" maxlength="120" placeholder="ARAL, Reading Time, ..." value="' + esc(existing ? existing.label : "") + '"></div>' +
+        '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">' +
+        (existing ? '<button class="btn btn-danger" data-activity-delete>Remove</button>' : "") +
+        '<button class="btn btn-ghost" id="activityCancel">Cancel</button><button class="btn btn-primary" id="activitySave">Save</button></div>');
+      document.getElementById("activityCancel").addEventListener("click", closeModal);
+      document.getElementById("activitySave").addEventListener("click", () => {
+        const label = (document.getElementById("activityLabel").value || "").trim();
+        if (!label) { toast("Type an activity", "warn"); return; }
+        saveActivity(sectionId, day, period, label);
+      });
+      const remove = document.querySelector("[data-activity-delete]");
+      if (remove) remove.addEventListener("click", () => saveActivity(sectionId, day, period, ""));
+      document.getElementById("activityLabel").focus();
+    }
+
+    async function saveActivity(sectionId, day, period, label) {
+      setSave("saving");
+      try {
+        const result = await post("/activities", { sectionId: sectionId, day: day, period: period, term: state.term, label: label });
+        state.activities = result.activities || state.activities;
+        setSave("saved");
+        closeModal();
+        toast(label ? "Activity added" : "Activity removed");
+        render();
+      } catch (error) {
+        setSave("failed");
+        toast("Save failed: " + error.message, "error");
+      }
+    }
+
+    function openCopySubjectsModal() {
+      const options = GRADES.map(grade => '<option value="' + grade + '">Grade ' + grade + '</option>').join("");
+      openModal("Copy subjects", '<div class="grid g3">' +
+        '<div class="field"><label for="copyFrom">From grade</label><select class="input" id="copyFrom">' + options + '</select></div>' +
+        '<div class="field"><label for="copyTerm">Term</label><select class="input" id="copyTerm"><option value="">All terms</option>' + TERMS.map(term => '<option value="' + term + '"' + (term === state.term ? " selected" : "") + '>' + termLabel(term) + '</option>').join("") + '</select></div></div>' +
+        '<div class="field" style="margin-top:8px"><label>To grades</label><div style="display:flex;gap:12px;flex-wrap:wrap">' +
+        GRADES.map(grade => '<label class="small" style="display:flex;align-items:center;gap:5px"><input type="checkbox" class="copyToGrade" value="' + grade + '"' + (grade === 8 ? " checked" : "") + '> Grade ' + grade + '</label>').join("") + '</div></div>' +
+        '<div class="hint">Copies each subject to every chosen grade with the same meetings and pattern. Subjects that already exist in a target grade and term are skipped.</div>' +
+        '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px"><button class="btn btn-ghost" id="copyCancel">Cancel</button><button class="btn btn-primary" id="copyRun">Copy subjects</button></div>');
+      document.getElementById("copyCancel").addEventListener("click", closeModal);
+      document.getElementById("copyRun").addEventListener("click", async () => {
+        const fromGrade = Number(formValue("copyFrom"));
+        const term = formValue("copyTerm");
+        const toGrades = Array.from(document.querySelectorAll(".copyToGrade:checked")).map(input => Number(input.value));
+        if (!toGrades.length) { toast("Choose at least one target grade", "warn"); return; }
+        if (toGrades.every(grade => grade === fromGrade)) { toast("Choose a different target grade", "warn"); return; }
+        try {
+          const result = await post("/admin/copy-subjects", { fromGrade: fromGrade, toGrades: toGrades, term: term });
+          closeModal();
+          toast("Copied " + result.copied + " subject(s)" + (result.skipped ? " · " + result.skipped + " skipped" : ""));
+          await loadData(true);
+        } catch (error) {
+          toast("Copy failed: " + error.message, "error");
+        }
+      });
     }
 
     async function addTeacher() {
@@ -1905,6 +2129,10 @@
       const jhs = grade <= 10;
       const program = jhs ? document.getElementById("secProgram").value : "Regular";
       const strand = jhs ? null : ((document.getElementById("secStrand").value || "").trim() || null);
+      const electiveSelect = document.getElementById("secElectives");
+      const electiveCodes = electiveSelect
+        ? Array.from(electiveSelect.selectedOptions).map(option => option.value).filter(Boolean)
+        : (existing && existing.electiveCodes) || [];
       try {
         await post("/sections", { section: {
           ...(existing || {}),
@@ -1913,7 +2141,8 @@
           adviserId: adviserId || null, adviserName: adviser ? adviser.name : "Unassigned",
           room: (document.getElementById("secRoom").value || "").trim() || "Room " + grade + "-H",
           shift: document.getElementById("secShift").value, program: program,
-          strand: strand || (grade >= 11 ? "GAS" : null)
+          strand: strand || (grade >= 11 ? "GAS" : null),
+          electiveCodes: jhs ? [] : electiveCodes
         } });
         state.openForm = null;
         state.editSectionId = null;
@@ -1933,16 +2162,101 @@
       } catch (error) { toast("Delete failed: " + error.message, "error"); }
     }
 
-    function addYear() {
+    function syncTermInputs() {
+      const activeYear = state.years.find(year => year.active) || state.years[0];
+      if (!activeYear) return;
+      activeYear.terms = (activeYear.terms || []).map(term => {
+        const start = document.getElementById("termStart-" + term.key);
+        const end = document.getElementById("termEnd-" + term.key);
+        return Object.assign({}, term, {
+          start: start ? start.value : term.start,
+          end: end ? end.value : term.end
+        });
+      });
+    }
+
+    async function persistYears(message) {
+      const years = state.years.map(year => ({
+        year: year.year,
+        active: Boolean(year.active),
+        terms: (year.terms || []).map(term => ({ key: term.key, start: term.start || "", end: term.end || "" }))
+      }));
+      setSave("saving");
+      try {
+        const result = await post("/admin/years", { years: years, activeSchoolYear: state.schoolYear, activeTerm: state.term });
+        state.years = result.years;
+        state.schoolYear = result.activeSchoolYear;
+        state.term = result.activeTerm;
+        state.settings = Object.assign({}, state.settings || {}, { years: state.years, activeSchoolYear: state.schoolYear, activeTerm: state.term });
+        setSave("saved");
+        toast(message || "School year saved");
+      } catch (error) {
+        setSave("failed");
+        toast("Save failed: " + error.message, "error");
+      }
+    }
+
+    async function saveYears() {
+      syncTermInputs();
+      await persistYears("Term dates saved");
+      render();
+    }
+
+    async function addYear() {
       const value = (document.getElementById("newYear").value || "").trim();
       if (!value) { toast("Enter a school year", "warn"); return; }
       if (state.years.some(year => year.year === value)) { toast("That school year already exists", "warn"); return; }
+      syncTermInputs();
       state.years.forEach(year => { year.active = false; });
-      state.years.push({ year: value, active: true, terms: ["1st", "2nd", "3rd", "4th"].map(key => ({ key: key, start: "—", end: "—" })) });
+      state.years.push({ year: value, active: true, terms: ["1st", "2nd", "3rd", "4th"].map(key => ({ key: key, start: "", end: "" })) });
       state.schoolYear = value;
       state.term = "1st";
-      toast("School year added");
+      await persistYears("School year added");
+      await refreshPreview(true);
       render();
+    }
+
+    function openGenerateModal() {
+      const selected = state.selectedGrades.length ? state.selectedGrades : GRADES;
+      openModal("Generate schedules", '<div class="hint">Pick the grades to show. The scheduler still checks every grade, so a teacher never gets two classes in the same period.</div>' +
+        '<div style="display:flex;gap:14px;flex-wrap:wrap;margin:14px 0">' +
+        GRADES.map(grade => '<label class="small" style="display:flex;align-items:center;gap:6px"><input type="checkbox" class="genGrade" value="' + grade + '"' + (selected.includes(grade) ? " checked" : "") + '> Grade ' + grade + '</label>').join("") +
+        '</div><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-ghost" id="genCancel">Cancel</button><button class="btn btn-primary" id="genRun">Generate</button></div>');
+      document.getElementById("genCancel").addEventListener("click", closeModal);
+      document.getElementById("genRun").addEventListener("click", async () => {
+        const grades = Array.from(document.querySelectorAll(".genGrade:checked")).map(input => Number(input.value));
+        if (!grades.length) { toast("Pick at least one grade level", "warn"); return; }
+        state.selectedGrades = grades;
+        try { localStorage.setItem("atlas.selectedGrades", JSON.stringify(grades)); } catch (error) { /* storage unavailable */ }
+        closeModal();
+        await generateSchedules(grades);
+        render();
+      });
+    }
+
+    async function generateSchedules(chosen) {
+      const first = state.sections.find(section => chosen.includes(Number(section.grade)));
+      if (!first) { toast("No sections for the chosen grades", "warn"); return; }
+      setSave("saving");
+      try {
+        const payload = await post("/schedule/generate", { workingTerm: state.term, gradeLevel: first.grade, sectionId: first.id });
+        state.generated = payload;
+        state.generatedTerm = state.term;
+        if (payload && payload.schedule && payload.schedule.bellSchedule) state.bell = payload.schedule.bellSchedule;
+        const map = {};
+        ((payload && payload.sectionSchedules) || []).forEach(item => {
+          if (item && item.section && chosen.includes(Number(item.section.grade))) map[item.section.id] = item;
+        });
+        state.sectionSchedules = map;
+        if (!state.sectionId || !map[state.sectionId]) state.sectionId = first.id;
+        setSave("saved");
+        toast("Generated schedules for " + chosen.map(grade => "Grade " + grade).join(", "));
+      } catch (error) {
+        state.generated = { error: error.message };
+        state.sectionSchedules = {};
+        setSave("failed");
+        toast("Generation failed: " + error.message, "error");
+      }
     }
 
     function printSchedule() {
@@ -1962,6 +2276,35 @@
         state.bell = payload.bellSchedule || state.bell;
         state.gradeStartTimes = payload.gradeStartTimes || state.gradeStartTimes;
       } catch (error) { /* keep the previous bell */ }
+    }
+
+    // A section's bell depends on its grade, program and shift. Keep one copy
+    // per key so switching sections shows that section's own periods.
+    function bellKey(section) {
+      if (!section) return "";
+      return [Number(section.grade) || 0, section.program || "Regular", section.shift || ""].join("|");
+    }
+
+    async function ensureSectionBell(section) {
+      if (!section) return;
+      const key = bellKey(section);
+      const cached = state.bells[key];
+      if (cached && cached.length) {
+        state.bell = cached;
+        return;
+      }
+      try {
+        const query = "/bell-schedule?grade=" + encodeURIComponent(Number(section.grade) || 7) +
+          "&shift=" + encodeURIComponent(section.shift || "") +
+          "&program=" + encodeURIComponent(section.program || "Regular");
+        const payload = await api(query);
+        const rows = payload.bellSchedule || [];
+        if (!rows.length) return;
+        state.bells[key] = rows;
+        state.fridayBells[key] = payload.fridayBellSchedule || rows;
+        state.gradeStartTimes = payload.gradeStartTimes || state.gradeStartTimes;
+        state.bell = rows;
+      } catch (error) { /* keep the current bell */ }
     }
 
     async function saveTeacherFromForm() {
@@ -2366,10 +2709,16 @@
     document.getElementById("modal").addEventListener("keydown", event => { if (event.key === "Escape") closeModal(); });
 
     setMode("checking");
+    try {
+      const savedView = localStorage.getItem("atlas.view");
+      const views = ["dashboard", "my-load", "years", "teachers", "areas", "subjects", "sections", "classroom", "conflicts", "reports", "admin", "database"];
+      if (savedView && views.includes(savedView)) state.view = savedView;
+      try { const savedSection = localStorage.getItem("atlas.sectionId"); if (savedSection) state.sectionId = savedSection; } catch (error) { /* storage unavailable */ }
+    } catch (error) { /* storage unavailable */ }
     render();
     initSession();
     applyIdentity();
-    loadData(true);
+    loadData(true).finally(hideLoading);
 
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {

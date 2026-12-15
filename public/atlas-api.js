@@ -218,7 +218,7 @@ var app = {
         try {
           const requested = await request.json().catch(() => ({}));
           const workingTerm = requested.workingTerm || "1st";
-          const allSubjects = await integration.getSubjects();
+          const allSubjects = (await integration.getSubjects()).filter((subject) => !subject.term || String(subject.term) === String(workingTerm));
           const teachers = await integration.getTeachers();
           const sections = await integration.getSections();
           const assignments = integration.getAssignments ? await integration.getAssignments() : [];
@@ -242,26 +242,54 @@ var app = {
             if (!isJHS) return false;
             return /research|rfs/i.test(String((subject.name || "") + " " + (subject.code || "")));
           };
+          const isResearchSubject = (subject) => /research|rfs/i.test(String(subject && subject.name || "") + " " + String(subject && subject.code || ""));
           const subjectAppliesToSection = (subject, program) => {
             if (isSpecialProgramSection(program)) return true;
             if (isSpecialProgramSubject(subject)) return false;
             return true;
           };
-          const listsFor = (grade, program) => {
-            const key = Number(grade) + "|" + (program || "Regular");
-            if (subjectsByGrade.has(key)) return subjectsByGrade.get(key);
-            const gradeSubjects = allSubjects.filter(
-              (subject) => (Number(subject.gradeLevel) === Number(grade) || Number(subject.hgpGradeLevel) === Number(grade)) && subjectAppliesToSection(subject, program)
-            );
-            const lists = {
-              core: gradeSubjects.filter((subject) => !subject.isFridayOnly && !subject.isHGP),
-              friday: gradeSubjects.filter((subject) => subject.isFridayOnly && !subject.isHGP),
-              hgp: gradeSubjects.filter((subject) => subject.isHGP)
-            };
-            subjectsByGrade.set(key, lists);
-            return lists;
+          const isElectiveSubject = (subject) => /^elective/i.test(String(subject && subject.type || ""));
+          const sectionElectiveCodes = (section) => {
+            const codes = section && (section.electiveCodes || section.elective_codes || section.electives);
+            return new Set((Array.isArray(codes) ? codes : []).map((code) => String(code || "").trim().toUpperCase()).filter(Boolean));
           };
-          const targetSubjects = listsFor(gradeLevel, targetSection && targetSection.program);
+          const listsFor = (gradeOrSection, programArg) => {
+            const section = gradeOrSection && typeof gradeOrSection === "object" && gradeOrSection.grade != null ? gradeOrSection : null;
+            const grade = section ? section.grade : gradeOrSection;
+            const program = section ? section.program || "Regular" : programArg || "Regular";
+            const key = Number(grade) + "|" + (program || "Regular");
+            if (!subjectsByGrade.has(key)) {
+              const seenCodes = /* @__PURE__ */ new Set();
+              const gradeSubjects = allSubjects.filter(
+                (subject) => (Number(subject.gradeLevel) === Number(grade) || Number(subject.hgpGradeLevel) === Number(grade)) && subjectAppliesToSection(subject, program)
+              ).filter((subject) => {
+                const dedupeKey = String(subject.code || subject.name || "").trim().toUpperCase() + "|" + String(subject.program || "Regular");
+                if (!dedupeKey || seenCodes.has(dedupeKey)) return false;
+                seenCodes.add(dedupeKey);
+                return true;
+              });
+              const lists = {
+                core: gradeSubjects.filter((subject) => !subject.isFridayOnly && !subject.isHGP),
+                friday: gradeSubjects.filter((subject) => subject.isFridayOnly && !subject.isHGP),
+                hgp: gradeSubjects.filter((subject) => subject.isHGP)
+              };
+              subjectsByGrade.set(key, lists);
+            }
+            const base = subjectsByGrade.get(key);
+            const codes = sectionElectiveCodes(section);
+            const filterElectives = (list) => (list || []).filter((subject) => {
+              if (!isElectiveSubject(subject)) return true;
+              if (!section) return true;
+              if (codes.size === 0) return false;
+              return codes.has(String(subject.code || "").trim().toUpperCase());
+            });
+            return {
+              core: filterElectives(base.core),
+              friday: filterElectives(base.friday),
+              hgp: base.hgp
+            };
+          };
+          const targetSubjects = listsFor(targetSection || gradeLevel, targetSection && targetSection.program);
           if (!targetSubjects.core.length && !targetSubjects.friday.length && !targetSubjects.hgp.length) {
             return new Response(JSON.stringify({ error: "No subjects found for Grade " + gradeLevel }), {
               status: 400,
@@ -335,7 +363,7 @@ var app = {
             (a, b) => Number(a.grade) - Number(b.grade) || String(a.name).localeCompare(String(b.name))
           );
           orderedSections.forEach((section) => {
-            const lists = listsFor(section.grade, section.program);
+            const lists = listsFor(section);
             if (!lists.core.length && !lists.friday.length && !lists.hgp.length) return;
             const coreSubjects = lists.core;
             const fridaySubjects = lists.friday;
@@ -344,13 +372,20 @@ var app = {
             sectionIndexByGrade.set(Number(section.grade), sectionIndex + 1);
             const days2 = { Monday: [], Tuesday: [], Wednesday: [], Thursday: [], Friday: [] };
             schedules.set(section.id, { section, days: days2 });
-            const splitMode = coreSubjects.length === 8;
-            const fullCount = splitMode ? 6 : coreSubjects.length;
-            const subjectTeachers = coreSubjects.map((subject, subjectIndex) => teacherFor(section, subject, sectionIndex, subjectIndex));
-            const fridayOverflow = [];
             const researchShared = [];
+            const schedulableSubjects = coreSubjects.filter((subject) => {
+              if (isSpecialProgramSection(section.program) && isResearchSubject(subject)) {
+                researchShared.push({ subject, teacher: null });
+                return false;
+              }
+              return true;
+            });
+            const splitMode = schedulableSubjects.length === 8;
+            const fullCount = splitMode ? 6 : schedulableSubjects.length;
+            const subjectTeachers = schedulableSubjects.map((subject, subjectIndex) => teacherFor(section, subject, sectionIndex, subjectIndex));
+            const fridayOverflow = [];
             const fullPeriods = staggerAssignment(section, subjectTeachers.slice(0, fullCount), sectionIndex, busy, CORE_DAYS, splitMode ? fullCount : CORE_PERIODS);
-            const corePeriods = coreSubjects.map((_, index) => index < fullCount ? fullPeriods[index] || null : null);
+            const corePeriods = schedulableSubjects.map((_, index) => index < fullCount ? fullPeriods[index] || null : null);
             if (!corePeriods.includes(1)) {
               for (let index = 0; index < fullCount; index++) {
                 const oldPeriod = corePeriods[index];
@@ -373,10 +408,19 @@ var app = {
                 break;
               }
             }
-            coreSubjects.forEach((subject, subjectIndex) => {
+            const splitPair = splitMode ? schedulableSubjects.slice(fullCount) : [];
+            if (splitPair.length === 2 && Math.random() < 0.5) splitPair.reverse();
+            const fridayPairs = Math.random() < 0.5 ? [[1, 2], [3, 4]] : [[3, 4], [1, 2]];
+            const splitPlan = new Map(splitPair.map((subject, index) => [subject.id, {
+              coreDays: index === 0 ? ["Monday", "Tuesday"] : ["Wednesday", "Thursday"],
+              fridayPair: fridayPairs[index]
+            }]));
+            schedulableSubjects.forEach((subject, subjectIndex) => {
+              const subjectMeetingCount = Math.min(4, Math.max(1, Number(subject.weeklyMeetings) || 4));
+              const subjectDays = splitMode && subjectIndex >= fullCount ? ["Monday", "Tuesday"] : CORE_DAYS.slice(0, subjectMeetingCount);
               if (splitMode && subjectIndex >= fullCount) {
-                const isFirstSplit = subjectIndex === fullCount;
-                const coreDays = isFirstSplit ? ["Monday", "Tuesday"] : ["Wednesday", "Thursday"];
+                const plan = splitPlan.get(subject.id) || { coreDays: ["Monday", "Tuesday"], fridayPair: [1, 2] };
+                const coreDays = plan.coreDays;
                 let teacher2 = subjectTeachers[subjectIndex];
                 const period2 = 7;
                 const areaName = subjectAreaName(subject);
@@ -393,14 +437,13 @@ var app = {
                 } else {
                   addUnplaced(section.grade, { sectionId: section.id, sectionName: section.name, subjectCode: subject.code, subjectName: subject.name, reason: "No free period 7 for split subject", suggestion: "Free period 7 or reduce subjects" });
                 }
-                const meetings2 = Number(subject.weeklyMeetings) || 4;
-                const fridayNeeded = Math.max(2, meetings2 - coreDays.length);
+                const meetings = Number(subject.weeklyMeetings) || 4;
+                const fridayNeeded = Math.max(2, meetings - coreDays.length);
                 const picks = [];
-                for (let p = 1; p + 1 <= FRIDAY_PERIODS && picks.length < 2; p++) {
-                  if (isSectionFree(section, ["Friday"], p) && isTeacherFree(teacher2, ["Friday"], p) && isSectionFree(section, ["Friday"], p + 1) && isTeacherFree(teacher2, ["Friday"], p + 1)) {
-                    picks.push(p, p + 1);
-                  }
-                }
+                const pairFits = (pair) => pair.every((p) => p <= FRIDAY_PERIODS && isSectionFree(section, ["Friday"], p) && isTeacherFree(teacher2, ["Friday"], p));
+                const alternate = plan.fridayPair[0] === 1 ? [3, 4] : [1, 2];
+                if (pairFits(plan.fridayPair)) picks.push(...plan.fridayPair);
+                else if (pairFits(alternate)) picks.push(...alternate);
                 for (let p = 1; p <= FRIDAY_PERIODS && picks.length < fridayNeeded; p++) {
                   if (picks.includes(p)) continue;
                   if (isSectionFree(section, ["Friday"], p) && isTeacherFree(teacher2, ["Friday"], p)) picks.push(p);
@@ -416,17 +459,13 @@ var app = {
               }
               let teacher = subjectTeachers[subjectIndex];
               let period = corePeriods[subjectIndex];
-              if (isSpecialProgramSection(section.program) && (subjectAreaName(subject) === "Research" || /research/i.test(String(subject.name || "") + " " + String(subject.code || "")))) {
-                researchShared.push({ subject, teacher });
-                return;
-              }
               if (!period) {
                 const areaName = subjectAreaName(subject);
                 const takenPeriods = new Set(corePeriods.filter(Boolean));
                 const candidates = teachers.filter((item) => teacherCoversSection(item, section.id) && teacherTeaches(item, section.grade)).sort((a, b) => (areaMatches(b.learningArea, areaName) ? 1 : 0) - (areaMatches(a.learningArea, areaName) ? 1 : 0) || loadOf(a) - loadOf(b));
                 for (const item of candidates) {
                   for (let candidate = 1; candidate <= CORE_PERIODS; candidate++) {
-                    if (takenPeriods.has(candidate) || !isSectionFree(section, CORE_DAYS, candidate) || !isTeacherFree(item, CORE_DAYS, candidate)) continue;
+                    if (takenPeriods.has(candidate) || !isSectionFree(section, subjectDays, candidate) || !isTeacherFree(item, subjectDays, candidate)) continue;
                     teacher = item;
                     period = candidate;
                     subjectTeachers[subjectIndex] = item;
@@ -440,13 +479,8 @@ var app = {
                 fridayOverflow.push({ subject, teacher });
                 return;
               }
-              occupy(section, teacher, CORE_DAYS, period);
-              CORE_DAYS.forEach((day) => days2[day].push({ period, subject, teacher }));
-              const meetings = Number(subject.weeklyMeetings) || 4;
-              if (meetings >= 5 && period <= FRIDAY_PERIODS && isTeacherFree(teacher, ["Friday"], period) && isSectionFree(section, ["Friday"], period)) {
-                occupy(section, teacher, ["Friday"], period);
-                days2.Friday.push({ period, subject, teacher });
-              }
+              occupy(section, teacher, subjectDays, period);
+              subjectDays.forEach((day) => days2[day].push({ period, subject, teacher }));
             });
             fridaySubjects.forEach((subject, subjectIndex) => {
               const explicitId = assignmentsByKey.get(section.id + "|" + subject.id);
@@ -1197,6 +1231,234 @@ var app = {
           });
         }
       }
+      if (path === "/api/admin/copy-subjects" && method === "POST") {
+        try {
+          const body = await request.json().catch(() => ({}));
+          const fromGrade = Number(body.fromGrade);
+          const termFilter = storeText(body.term);
+          const toGrades = Array.from(new Set((Array.isArray(body.toGrades) ? body.toGrades : []).map(Number).filter((grade) => GRADE_LEVELS.includes(grade) && grade !== fromGrade)));
+          if (!GRADE_LEVELS.includes(fromGrade)) {
+            return new Response(JSON.stringify({ error: "fromGrade must be a grade level 7-12" }), {
+              status: 400,
+              headers: { "Content-Type": "application/json", ...corsHeaders }
+            });
+          }
+          if (!toGrades.length) {
+            return new Response(JSON.stringify({ error: "Choose at least one different target grade" }), {
+              status: 400,
+              headers: { "Content-Type": "application/json", ...corsHeaders }
+            });
+          }
+          const source = dataStore.getSubjects().filter(
+            (subject) => Number(subject.gradeLevel) === fromGrade && (!termFilter || storeText(subject.term) === termFilter)
+          );
+          if (!source.length) {
+            return new Response(JSON.stringify({ error: "No subjects found for Grade " + fromGrade }), {
+              status: 400,
+              headers: { "Content-Type": "application/json", ...corsHeaders }
+            });
+          }
+          const allSubjects = dataStore.getSubjects();
+          const stamp = Date.now();
+          let copied = 0;
+          let skipped = 0;
+          toGrades.forEach((toGrade) => {
+            const existing = new Set(allSubjects.filter((subject) => Number(subject.gradeLevel) === toGrade).map((subject) => storeText(subject.code).toUpperCase() + "|" + storeText(subject.term)));
+            source.forEach((subject, index) => {
+              const code = storeText(subject.code).toUpperCase();
+              const key = code + "|" + storeText(subject.term);
+              if (existing.has(key)) {
+                skipped += 1;
+                return;
+              }
+              existing.add(key);
+              const schoolLevel = toGrade >= 11 ? "SHS" : "JHS";
+              dataStore.saveSubject({
+                ...subject,
+                id: "subj-copy-" + stamp + "-" + toGrade + "-" + index,
+                code,
+                schoolLevel,
+                gradeLevel: toGrade,
+                term: schoolLevel === "SHS" ? storeText(subject.term) || termFilter || "1st" : storeText(subject.term),
+                hgpGradeLevel: subject.isHGP ? toGrade : subject.hgpGradeLevel,
+                status: subject.status || "Active"
+              });
+              copied += 1;
+            });
+          });
+          if (await persistAfterChange()) return persistConflictResponse();
+          return new Response(JSON.stringify({
+            success: true,
+            copied,
+            skipped,
+            fromGrade,
+            toGrades
+          }), {
+            headers: { "Content-Type": "application/json", ...corsHeaders }
+          });
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 400,
+            headers: { "Content-Type": "application/json", ...corsHeaders }
+          });
+        }
+      }
+      if (path === "/api/admin/dedupe-subjects" && method === "POST") {
+        try {
+          const subjects = dataStore.getSubjects();
+          const groups = /* @__PURE__ */ new Map();
+          subjects.forEach((subject) => {
+            const key = storeText(subject.code).toUpperCase() + "|" + Number(subject.gradeLevel) + "|" + storeText(subject.term) + "|" + storeText(subject.schoolLevel) + "|" + storeText(subject.program || "Regular");
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(subject);
+          });
+          const levelDefault = (level) => level === "SHS" ? "Core" : "Regular";
+          let removed = 0;
+          const removedIds = [];
+          groups.forEach((list) => {
+            if (list.length <= 1) return;
+            const scored = list.map((subject) => {
+              const generated = /^subj-/i.test(storeText(subject.id));
+              const isDefaultType = storeText(subject.type) === levelDefault(subject.schoolLevel);
+              return { subject, score: (generated ? 1 : 0) + (isDefaultType ? 1 : 0) };
+            }).sort((a, b) => a.score - b.score || String(a.subject.id).localeCompare(String(b.subject.id)));
+            const keep = scored[0].subject;
+            scored.slice(1).forEach((item) => {
+              dataStore.deleteSubject(item.subject.id);
+              removed += 1;
+              removedIds.push(item.subject.id);
+            });
+          });
+          if (removed > 0) {
+            if (await persistAfterChange()) return persistConflictResponse();
+          }
+          return new Response(JSON.stringify({ success: true, removed, total: dataStore.getSubjects().length }), {
+            headers: { "Content-Type": "application/json", ...corsHeaders }
+          });
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { "Content-Type": "application/json", ...corsHeaders }
+          });
+        }
+      }
+      if (path === "/api/admin/normalize-classifications" && method === "POST") {
+        try {
+          const subjects = dataStore.getSubjects();
+          let changed = 0;
+          const changedIds = [];
+          subjects.forEach((subject) => {
+            const level = storeText(subject.schoolLevel);
+            const current = storeText(subject.type);
+            const lower = current.toLowerCase();
+            let next = current;
+            if (level === "JHS") {
+              next = lower.indexOf("special") !== -1 ? "Specialized" : "Regular";
+            } else {
+              if (lower.indexOf("electiv") !== -1) next = "Electives";
+              else if (lower.indexOf("special") !== -1) next = "Specialized";
+              else next = "Core";
+            }
+            if (next !== current) {
+              subject.type = next;
+              changed += 1;
+              changedIds.push(subject.id);
+            }
+          });
+          if (changed > 0) {
+            if (await persistAfterChange()) return persistConflictResponse();
+          }
+          return new Response(JSON.stringify({ success: true, changed, total: dataStore.getSubjects().length }), {
+            headers: { "Content-Type": "application/json", ...corsHeaders }
+          });
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 500,
+            headers: { "Content-Type": "application/json", ...corsHeaders }
+          });
+        }
+      }
+      if (path === "/api/activities" && method === "GET") {
+        const sectionId = storeText(url.searchParams.get("sectionId"));
+        const activities = sectionId ? dataStore.activities.filter((item) => item.sectionId === sectionId) : dataStore.getActivities();
+        return new Response(JSON.stringify({ success: true, activities }), {
+          headers: { "Content-Type": "application/json", ...corsHeaders }
+        });
+      }
+      if (path === "/api/activities" && method === "POST") {
+        try {
+          const body = await request.json().catch(() => ({}));
+          const sectionId = storeText(body.sectionId);
+          const day = storeText(body.day);
+          const period = Math.round(Number(body.period));
+          const term = TERM_KEYS.includes(storeText(body.term)) ? storeText(body.term) : "1st";
+          const label = storeText(body.label).slice(0, 120);
+          const sectionExists = dataStore.getSections().some((section) => section.id === sectionId);
+          if (!sectionExists || !["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"].includes(day) || !Number.isFinite(period) || period < 1 || period > 12) {
+            return new Response(JSON.stringify({ error: "sectionId, day and period are required" }), {
+              status: 400,
+              headers: { "Content-Type": "application/json", ...corsHeaders }
+            });
+          }
+          if (label) dataStore.saveActivity({ sectionId, day, period, term, label });
+          else dataStore.deleteActivity(sectionId, day, period, term);
+          if (await persistAfterChange()) return persistConflictResponse();
+          return new Response(JSON.stringify({ success: true, activities: dataStore.getActivities() }), {
+            headers: { "Content-Type": "application/json", ...corsHeaders }
+          });
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 400,
+            headers: { "Content-Type": "application/json", ...corsHeaders }
+          });
+        }
+      }
+      if (path === "/api/admin/years" && method === "GET") {
+        const settings = settingsStore.get();
+        const years = settings.years;
+        const metaYear = storeText(dataStore.meta.schoolYear).replace(/[–—]/g, "-");
+        if (metaYear && !years.some((year) => year.year === metaYear)) {
+          years.push({ year: metaYear, active: true, terms: defaultTermDates() });
+        }
+        const activeYear = years.find((year) => year.active && year.year === metaYear) || years.find((year) => year.active) || years[0];
+        years.forEach((year) => {
+          year.active = year.year === activeYear.year;
+        });
+        return new Response(JSON.stringify({
+          success: true,
+          years,
+          activeSchoolYear: activeYear.year,
+          activeTerm: settings.activeTerm
+        }), {
+          headers: { "Content-Type": "application/json", ...corsHeaders }
+        });
+      }
+      if (path === "/api/admin/years" && method === "POST") {
+        try {
+          const body = await request.json().catch(() => ({}));
+          const current = settingsStore.get();
+          const settings = settingsStore.save({
+            ...current,
+            years: body.years,
+            activeSchoolYear: body.activeSchoolYear,
+            activeTerm: body.activeTerm
+          });
+          if (await persistAfterChange()) return persistConflictResponse();
+          return new Response(JSON.stringify({
+            success: true,
+            years: settings.years,
+            activeSchoolYear: settings.activeSchoolYear,
+            activeTerm: settings.activeTerm
+          }), {
+            headers: { "Content-Type": "application/json", ...corsHeaders }
+          });
+        } catch (error) {
+          return new Response(JSON.stringify({ error: error.message }), {
+            status: 400,
+            headers: { "Content-Type": "application/json", ...corsHeaders }
+          });
+        }
+      }
       if (path === "/api/admin/dataset" && method === "GET") {
         return new Response(JSON.stringify({ success: true, database: dataStore.getMeta() }), {
           headers: { "Content-Type": "application/json", ...corsHeaders }
@@ -1547,7 +1809,18 @@ function normalizeSubject(raw, index) {
     id: storeText(raw.id || raw.subjectId || raw.subject_id),
     code: code || name.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toUpperCase(),
     name: name || code,
-    type: storeText(raw.type) || "CORE",
+    type: (() => {
+      const rawType = storeText(raw.type);
+      const level = schoolLevel;
+      const lower = rawType.toLowerCase();
+      if (level === "JHS") {
+        if (lower.indexOf("special") !== -1) return "Specialized";
+        return "Regular";
+      }
+      if (lower.indexOf("electiv") !== -1) return "Electives";
+      if (lower.indexOf("special") !== -1) return "Specialized";
+      return "Core";
+    })(),
     schoolLevel: grade != null && grade >= 11 ? "SHS" : schoolLevel,
     gradeLevel: grade != null ? grade : hgpGrade,
     hgpGradeLevel: isHGP ? hgpGrade != null ? hgpGrade : grade : hgpGrade,
@@ -1597,6 +1870,7 @@ function normalizeSection(raw, index, teachers) {
   ) || storeGrades(raw.gradeLevels || raw.grade_levels)[0] || 7;
   const adviserId = storeText(raw.adviserId || raw.adviser_id);
   const adviserName = storeText(raw.adviserName || raw.adviser_name) || (teachers.find((teacher) => teacher.id === adviserId) || {}).name || "Unassigned";
+  const electiveCodes = storeList(raw.electiveCodes || raw.elective_codes || raw.electives).map(storeText).filter(Boolean);
   return {
     id: storeText(raw.id || raw.sectionId || raw.section_id),
     name,
@@ -1607,7 +1881,8 @@ function normalizeSection(raw, index, teachers) {
     room: storeText(raw.room || raw.roomName || name) || name,
     shift: storeText(raw.shift) || "Morning",
     strand: storeText(raw.strand) || null,
-    program: normalizeProgram(raw.program || raw.specialProgram || raw.special_program)
+    program: normalizeProgram(raw.program || raw.specialProgram || raw.special_program),
+    electiveCodes
   };
 }
 function normalizeLearningAreas(rawAreas, teachers) {
@@ -1645,6 +1920,19 @@ function normalizeAssignments(rawAssignments, sections, subjects, teachers) {
     return { sectionId, subjectId, teacherId };
   }).filter(Boolean);
 }
+function normalizeActivities(raw) {
+  const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+  return (Array.isArray(raw) ? raw : []).map((item) => {
+    if (!item || typeof item !== "object") return null;
+    const sectionId = storeText(item.sectionId || item.section_id);
+    const day = storeText(item.day);
+    const period = Math.round(Number(item.period));
+    const term = TERM_KEYS.includes(storeText(item.term)) ? storeText(item.term) : "1st";
+    const label = storeText(item.label).slice(0, 120);
+    if (!sectionId || !days.includes(day) || !Number.isFinite(period) || period < 1 || period > 12 || !label) return null;
+    return { sectionId, day, period, term, label };
+  }).filter(Boolean);
+}
 function snapshotRoot(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const wrapped = raw.data || raw.snapshot || raw.database || raw.workspace;
@@ -1674,12 +1962,12 @@ function defaultBreakGroups() {
 function defaultGradeBells() {
   const wholeDay = { classStart: "07:00", classEnd: "15:00", amStart: "", amEnd: "", pmStart: "", pmEnd: "", periods: 7, periodLength: 60 };
   return {
-    7: { ...wholeDay, breakGroup: "group-a" },
-    8: { ...wholeDay, breakGroup: "group-a" },
+    7: { ...wholeDay, classEnd: "15:45", breakGroup: "group-a" },
+    8: { ...wholeDay, classEnd: "15:45", breakGroup: "group-a" },
     9: { ...wholeDay, breakGroup: "group-b" },
     10: { ...wholeDay, breakGroup: "group-b" },
-    11: { classStart: "06:00", classEnd: "18:00", amStart: "06:00", amEnd: "11:30", pmStart: "12:00", pmEnd: "17:30", periods: 7, periodLength: 60, breakGroup: "group-a" },
-    12: { ...wholeDay, breakGroup: "group-b" }
+    11: { classStart: "06:00", classEnd: "18:00", amStart: "06:00", amEnd: "14:45", pmStart: "12:00", pmEnd: "20:45", periods: 7, periodLength: 60, breakGroup: "group-a" },
+    12: { ...wholeDay, classEnd: "15:45", breakGroup: "group-b" }
   };
 }
 function defaultFridayPrograms() {
@@ -1690,7 +1978,49 @@ function defaultFridayPrograms() {
     "ESPS/STEP": { start: "07:30", end: "16:20", periods: 7, periodLength: 60, breakAfter: 2, breakLength: 30, lunchAfter: 4, lunchLength: 60, afternoonAfter: 6, afternoonLength: 20 }
   };
 }
+var TERM_KEYS = ["1st", "2nd", "3rd", "4th"];
+function defaultTermDates() {
+  return TERM_KEYS.map((key) => ({ key, start: "", end: "" }));
+}
+function defaultYears() {
+  const now = /* @__PURE__ */ new Date();
+  const start = now.getMonth() >= 5 ? now.getFullYear() : now.getFullYear() - 1;
+  return [{ year: start + "-" + (start + 1), active: true, terms: defaultTermDates() }];
+}
+function normalizeDateValue(value) {
+  const text = storeText(value);
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : "";
+}
+function normalizeYears(raw, fallbackYear) {
+  const list = Array.isArray(raw) ? raw : [];
+  const years = [];
+  list.forEach((item) => {
+    if (!item || typeof item !== "object") return;
+    const year = storeText(item.year || item.schoolYear || item.school_year).replace(/[–—]/g, "-");
+    if (!year || years.some((entry) => entry.year === year)) return;
+    const terms = Array.isArray(item.terms) ? item.terms : [];
+    years.push({
+      year,
+      active: Boolean(item.active),
+      terms: TERM_KEYS.map((key) => {
+        const term = terms.find((entry) => storeText(entry && (entry.key || entry.term)) === key) || {};
+        return {
+          key,
+          start: normalizeDateValue(term.start || term.startDate || term.start_date),
+          end: normalizeDateValue(term.end || term.endDate || term.end_date)
+        };
+      })
+    });
+  });
+  if (!years.length) {
+    const year = (storeText(fallbackYear) || defaultYears()[0].year).replace(/[–—]/g, "-");
+    years.push({ year, active: true, terms: defaultTermDates() });
+  }
+  if (!years.some((entry) => entry.active)) years[0].active = true;
+  return years;
+}
 function defaultAdminSettings() {
+  const years = defaultYears();
   return {
     schoolName: "ATLAS National High School",
     schoolLogo: null,
@@ -1698,7 +2028,10 @@ function defaultAdminSettings() {
     breakGroups: defaultBreakGroups(),
     grades: defaultGradeBells(),
     specialOffsets: { RFS: 30, "ESPS/STEP": 30 },
-    fridayPrograms: defaultFridayPrograms()
+    fridayPrograms: defaultFridayPrograms(),
+    years,
+    activeSchoolYear: years[0].year,
+    activeTerm: "1st"
   };
 }
 function normalizeTimeValue(value, fallback, allowEmpty) {
@@ -1773,6 +2106,11 @@ function normalizeAdminSettings(raw) {
     const value = input.shsShifting[grade];
     return value == null ? base.shsShifting[grade] : Boolean(value);
   };
+  const years = normalizeYears(input.years, storeText(input.activeSchoolYear) || storeText(input.schoolYear));
+  const activeYear = years.find((year) => year.active) || years[0];
+  years.forEach((year) => {
+    year.active = year.year === activeYear.year;
+  });
   return {
     schoolName: storeText(input.schoolName) || base.schoolName,
     schoolLogo: typeof input.schoolLogo === "string" && /^data:image\//.test(input.schoolLogo) ? input.schoolLogo : null,
@@ -1783,7 +2121,10 @@ function normalizeAdminSettings(raw) {
       RFS: Math.round(clampNumber(offsets.RFS, 0, 180, base.specialOffsets.RFS)),
       "ESPS/STEP": Math.round(clampNumber(offsets["ESPS/STEP"], 0, 180, base.specialOffsets["ESPS/STEP"]))
     },
-    fridayPrograms
+    fridayPrograms,
+    years,
+    activeSchoolYear: activeYear.year,
+    activeTerm: TERM_KEYS.includes(storeText(input.activeTerm)) ? storeText(input.activeTerm) : "1st"
   };
 }
 function gradeStartTimesFromSettings(settings) {
@@ -1842,7 +2183,7 @@ function buildConfiguredBell(settings, grade, shift, program) {
   const rows = [];
   let cursor = origin == null ? 7 * 60 : origin;
   for (let period = 1; period <= periods; period++) {
-    rows.push({ period, label: null, break: false, openTime: false, start: formatMinutes(cursor), end: formatMinutes(cursor + periodLength), minutes: periodLength });
+    rows.push({ period, label: null, break: false, openTime: period > 7, start: formatMinutes(cursor), end: formatMinutes(cursor + periodLength), minutes: periodLength });
     cursor += periodLength;
     breaks.filter((item) => item.after === period).forEach((item) => {
       rows.push({ period: null, label: item.label, break: true, openTime: false, start: formatMinutes(cursor), end: formatMinutes(cursor + item.minutes), minutes: item.minutes });
@@ -1946,6 +2287,7 @@ function workspaceSnapshot() {
     learningAreas: dataStore.learningAreas,
     assignments: dataStore.assignments,
     hgpSchedules: dataStore.hgpSchedules,
+    activities: dataStore.activities,
     gradeStartTimes: dataStore.gradeStartTimes,
     settings: settingsStore.get()
   };
@@ -1959,6 +2301,7 @@ function applyWorkspaceSnapshot(snapshot) {
   dataStore.learningAreas = list(source.learningAreas);
   dataStore.assignments = list(source.assignments);
   dataStore.hgpSchedules = list(source.hgpSchedules);
+  dataStore.activities = normalizeActivities(source.activities);
   dataStore.meta = {
     importedAt: null,
     fileName: null,
@@ -2096,6 +2439,7 @@ var dataStore = {
   learningAreas: [],
   assignments: [],
   hgpSchedules: [],
+  activities: [],
   gradeStartTimes: gradeStartTimesFromSettings(settingsStore.value),
   meta: { importedAt: null, fileName: null, schoolYear: null, term: null, source: null },
   isEmpty: function() {
@@ -2125,7 +2469,14 @@ var dataStore = {
       (rawSections.length ? rawSections : rawClassrooms).map((section, index) => normalizeSection(section, index, teachers)).filter(Boolean),
       "section"
     );
-    const subjects = uniqueIds(rawSubjects.map(normalizeSubject).filter(Boolean), "subject");
+    const normalizedSubjects = rawSubjects.map(normalizeSubject).filter(Boolean);
+    const seenSubjectKeys = /* @__PURE__ */ new Set();
+    const subjects = uniqueIds(normalizedSubjects.filter((subject) => {
+      const key = storeText(subject.code).toUpperCase() + "|" + Number(subject.gradeLevel) + "|" + storeText(subject.term) + "|" + storeText(subject.schoolLevel) + "|" + storeText(subject.program || "Regular");
+      if (seenSubjectKeys.has(key)) return false;
+      seenSubjectKeys.add(key);
+      return true;
+    }), "subject");
     const learningAreas = normalizeLearningAreas(root.learningAreas || root.learning_areas || root.areas, teachers);
     const assignments = normalizeAssignments(
       snapshotArray(root, ["assignments", "teachingAssignments", "teaching_assignments"]),
@@ -2142,6 +2493,7 @@ var dataStore = {
     this.learningAreas = learningAreas;
     this.assignments = assignments;
     this.hgpSchedules = snapshotArray(root, ["hgpSchedules", "hgp_schedules"]);
+    this.activities = normalizeActivities(snapshotArray(root, ["activities", "openActivities", "open_activities"]));
     const providedStartTimes = root.gradeStartTimes || root.grade_start_times || root.startTimes || {};
     settingsStore.applyStartTimes(providedStartTimes);
     this.gradeStartTimes = gradeStartTimesFromSettings(settingsStore.value);
@@ -2195,6 +2547,7 @@ var dataStore = {
   deleteSection: function(id) {
     this.sections = this.sections.filter((section) => section.id !== id);
     this.assignments = this.assignments.filter((item) => item.sectionId !== id);
+    this.activities = this.activities.filter((item) => item.sectionId !== id);
   },
   getLearningAreas: function() {
     return [...this.learningAreas];
@@ -2223,6 +2576,17 @@ var dataStore = {
   },
   getHGPSchedules: function() {
     return [...this.hgpSchedules];
+  },
+  getActivities: function() {
+    return [...this.activities];
+  },
+  saveActivity: function(activity) {
+    const index = this.activities.findIndex((item) => item.sectionId === activity.sectionId && item.day === activity.day && item.period === activity.period && item.term === activity.term);
+    if (index >= 0) this.activities[index] = { ...activity };
+    else this.activities.push({ ...activity });
+  },
+  deleteActivity: function(sectionId, day, period, term) {
+    this.activities = this.activities.filter((item) => !(item.sectionId === sectionId && item.day === day && item.period === period && item.term === term));
   }
 };
 function earliestStartLabel(gradeStartTimes) {
@@ -2354,5 +2718,7 @@ async function listMembers(env) {
 }
 var worker_default = { fetch: (request, env) => app.fetch(request, env) };
 export {
+  app,
+  dataStore,
   worker_default as default
 };
