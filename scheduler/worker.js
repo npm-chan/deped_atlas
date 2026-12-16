@@ -926,10 +926,11 @@ const app = {
           const body = await request.json().catch(() => ({}))
           // Term/year copy mode: copy subjects from one school year + term to another.
           if (body.fromSchoolYear || body.fromTerm || body.toSchoolYear || body.toTerm) {
+            const normalizeYear = value => storeText(value).replace(/[–—]/g, '-')
             const fromTerm = storeText(body.fromTerm)
-            const fromSchoolYear = storeText(body.fromSchoolYear)
+            const fromSchoolYear = canonicalSchoolYear(body.fromSchoolYear)
             const toTerm = storeText(body.toTerm)
-            const toSchoolYear = storeText(body.toSchoolYear)
+            const toSchoolYear = canonicalSchoolYear(body.toSchoolYear)
             if (!toTerm || !toSchoolYear) {
               return new Response(JSON.stringify({ error: 'Target term and school year are required' }), {
                 status: 400,
@@ -953,29 +954,44 @@ const app = {
             const stamp = Date.now()
             let copied = 0
             let skipped = 0
+            let failed = 0
+            const errors = []
+            const copiedIds = []
             source.forEach((subject, index) => {
               const code = storeText(subject.code).toUpperCase()
               if (existing.has(code)) {
                 skipped += 1
                 return
               }
-              existing.add(code)
-              dataStore.saveSubject({
-                ...subject,
-                id: 'subj-copy-' + stamp + '-' + index,
-                term: toTerm,
-                schoolYear: toSchoolYear,
-                status: subject.status || 'Active'
-              })
-              copied += 1
+              try {
+                existing.add(code)
+                const newId = 'subj-copy-' + stamp + '-' + index
+                dataStore.saveSubject({
+                  ...subject,
+                  id: newId,
+                  term: toTerm,
+                  schoolYear: toSchoolYear,
+                  status: subject.status || 'Active'
+                })
+                copiedIds.push(newId)
+                copied += 1
+              } catch (error) {
+                failed += 1
+                errors.push({ code, error: String(error && error.message || error) })
+              }
             })
-            if (copied > 0) {
-              if (await persistAfterChange()) return persistConflictResponse()
+            if (copied > 0 && await persistAfterChange()) {
+              // Roll back in-memory changes on conflict.
+              rollbackCopiedSubjects(copiedIds)
+              return persistConflictResponse()
             }
+
             return new Response(JSON.stringify({
               success: true,
               copied,
               skipped,
+              failed,
+              errors,
               total: source.length
             }), {
               headers: { 'Content-Type': 'application/json', ...corsHeaders }
@@ -1012,6 +1028,9 @@ const app = {
           const stamp = Date.now()
           let copied = 0
           let skipped = 0
+          let failed = 0
+          const errors = []
+          const copiedIds = []
           toGrades.forEach(toGrade => {
             const existing = new Set(allSubjects
               .filter(subject => Number(subject.gradeLevel) === toGrade)
@@ -1023,26 +1042,38 @@ const app = {
                 skipped += 1
                 return
               }
-              existing.add(key)
-              const schoolLevel = toGrade >= 11 ? 'SHS' : 'JHS'
-              dataStore.saveSubject({
-                ...subject,
-                id: 'subj-copy-' + stamp + '-' + toGrade + '-' + index,
-                code,
-                schoolLevel,
-                gradeLevel: toGrade,
-                term: schoolLevel === 'SHS' ? (storeText(subject.term) || termFilter || '1st') : storeText(subject.term),
-                hgpGradeLevel: subject.isHGP ? toGrade : subject.hgpGradeLevel,
-                status: subject.status || 'Active'
-              })
-              copied += 1
+              try {
+                existing.add(key)
+                const schoolLevel = toGrade >= 11 ? 'SHS' : 'JHS'
+                const newId = 'subj-copy-' + stamp + '-' + toGrade + '-' + index
+                dataStore.saveSubject({
+                  ...subject,
+                  id: newId,
+                  code,
+                  schoolLevel,
+                  gradeLevel: toGrade,
+                  term: schoolLevel === 'SHS' ? (storeText(subject.term) || termFilter || '1st') : storeText(subject.term),
+                  hgpGradeLevel: subject.isHGP ? toGrade : subject.hgpGradeLevel,
+                  status: subject.status || 'Active'
+                })
+                copiedIds.push(newId)
+                copied += 1
+              } catch (error) {
+                failed += 1
+                errors.push({ code, error: String(error && error.message || error) })
+              }
             })
           })
-          if (await persistAfterChange()) return persistConflictResponse()
+          if (copied > 0 && await persistAfterChange()) {
+            rollbackCopiedSubjects(copiedIds)
+            return persistConflictResponse()
+          }
           return new Response(JSON.stringify({
             success: true,
             copied,
             skipped,
+            failed,
+            errors,
             fromGrade,
             toGrades
           }), {
@@ -1144,7 +1175,7 @@ const app = {
           const normalizeTerms = !!body.normalizeTerms
           // Regenerate timetables for all grades so teacher scheduling conflicts
           // (unplaced subjects) are re-attempted and Friday/HGP issues fixed.
-          const { regenerated, teacherConflicts } = await regenerateTimetables(workingTerm)
+          const { regenerated, teacherConflicts, failedGrades } = await regenerateTimetables(workingTerm)
           const subjects = dataStore.getSubjects()
           let fixed = 0
           subjects.forEach(subject => {
@@ -1228,7 +1259,7 @@ const app = {
           if (fixed > 0 || regenerated) {
             if (await persistAfterChange()) return persistConflictResponse()
           }
-          return new Response(JSON.stringify({ success: true, fixed, total: subjects.length, teacherConflicts }), {
+                     return new Response(JSON.stringify({ success: true, fixed, total: subjects.length, teacherConflicts, failedGrades }), {
             headers: { 'Content-Type': 'application/json', ...corsHeaders }
           })
         } catch (error) {
@@ -1304,10 +1335,18 @@ const app = {
         try {
           const body = await request.json().catch(() => ({}))
           const current = settingsStore.get()
+          const years = Array.isArray(body.years)
+            ? body.years.map(year => ({
+                ...year,
+                year: canonicalSchoolYear(year && year.year),
+                active: Boolean(year && year.active),
+                terms: Array.isArray(year && year.terms) ? year.terms : (year && year.terms)
+              }))
+            : body.years
           const settings = settingsStore.save({
             ...current,
-            years: body.years,
-            activeSchoolYear: body.activeSchoolYear,
+            years: years,
+            activeSchoolYear: body.activeSchoolYear ? canonicalSchoolYear(body.activeSchoolYear) : body.activeSchoolYear,
             activeTerm: body.activeTerm
           })
           // Keep the active workspace meta in sync with the chosen school year/term
@@ -1660,6 +1699,14 @@ const DEFAULT_GRADE_START_TIMES = {
 function storeText(value) {
   return String(value == null ? '' : value).trim()
 }
+function rollbackCopiedSubjects(ids) {
+  (Array.isArray(ids) ? ids : []).forEach(id => {
+    try { dataStore.deleteSubject(id) } catch (error) { /* ignore */ }
+  })
+}
+function canonicalSchoolYear(value) {
+  return storeText(value).replace(/[–—]/g, '-')
+}
 
 function storeNumber(value, fallback) {
   const number = Number(value)
@@ -1747,7 +1794,7 @@ function normalizeSubject(raw, index) {
     gradeLevel: grade != null ? grade : hgpGrade,
     hgpGradeLevel: isHGP ? (hgpGrade != null ? hgpGrade : grade) : hgpGrade,
     term: storeText(raw.term || raw.termKey) || '1st',
-    schoolYear: storeText(raw.schoolYear || raw.school_year) || null,
+    schoolYear: canonicalSchoolYear(raw.schoolYear || raw.school_year) || null,
     units: storeNumber(raw.units, 0) || 0,
     hoursPerWeek: hours,
     weeklyMeetings: meetings,
@@ -1965,7 +2012,7 @@ function normalizeYears(raw, fallbackYear) {
   const years = []
   list.forEach(item => {
     if (!item || typeof item !== 'object') return
-    const year = storeText(item.year || item.schoolYear || item.school_year).replace(/[–—]/g, '-')
+    const year = canonicalSchoolYear(item.year || item.schoolYear || item.school_year)
     if (!year || years.some(entry => entry.year === year)) return
     const terms = Array.isArray(item.terms) ? item.terms : []
     years.push({
@@ -1982,7 +2029,7 @@ function normalizeYears(raw, fallbackYear) {
     })
   })
   if (!years.length) {
-    const year = (storeText(fallbackYear) || defaultYears()[0].year).replace(/[–—]/g, '-')
+    const year = canonicalSchoolYear(fallbackYear) || canonicalSchoolYear(defaultYears()[0].year)
     years.push({ year: year, active: true, terms: defaultTermDates() })
   }
   if (!years.some(entry => entry.active)) years[0].active = true
@@ -2530,7 +2577,7 @@ const dataStore = {
     this.meta = {
       importedAt: new Date().toISOString(),
       fileName: fileName || null,
-      schoolYear: storeText(root.schoolYear || root.school_year) || (subjects[0] && subjects[0].schoolYear) || null,
+      schoolYear: canonicalSchoolYear(root.schoolYear || root.school_year) || (subjects[0] && canonicalSchoolYear(subjects[0].schoolYear)) || null,
       term: storeText(root.term || root.activeTerm || root.active_term) || (subjects[0] && subjects[0].term) || null,
       source: storeText(root.source) || 'upload'
     }
@@ -2545,9 +2592,11 @@ const dataStore = {
     return this.subjects.find(subject => subject.id === id) || null
   },
   saveSubject: function(subject) {
+    const normalized = { ...subject }
+    if (subject && subject.schoolYear) normalized.schoolYear = canonicalSchoolYear(subject.schoolYear)
     const index = this.subjects.findIndex(item => item.id === subject.id)
-    if (index >= 0) this.subjects[index] = { ...subject }
-    else this.subjects.push({ ...subject })
+    if (index >= 0) this.subjects[index] = { ...normalized }
+    else this.subjects.push({ ...normalized })
   },
   deleteSubject: function(id) {
     this.subjects = this.subjects.filter(subject => subject.id !== id)
@@ -2788,6 +2837,7 @@ function selectTeacher(ctx, section, subject, sectionIndex, subjectIndex) {
 async function regenerateTimetables(workingTerm) {
   const teacherConflicts = []
   let regenerated = false
+  const failedGrades = []
   for (let g = 7; g <= 12; g++) {
     try {
       const result = await generateSchedule(workingTerm, g)
@@ -2795,9 +2845,10 @@ async function regenerateTimetables(workingTerm) {
       if (Array.isArray(result && result.conflicts)) {
         teacherConflicts.push(...result.conflicts)
       }
-    } catch (e) { /* ignore */ }
+      if (result && result.error) failedGrades.push({ grade: g, error: result.error })
+    } catch (e) { failedGrades.push({ grade: g, error: String(e && e.message || e) }) }
   }
-  return { regenerated, teacherConflicts }
+  return { regenerated, teacherConflicts, failedGrades }
 }
 
 async function generateSchedule(workingTerm, gradeLevel) {
@@ -2807,7 +2858,7 @@ const adminSettingsForYear = settingsStore.get()
 const activeSchoolYear = storeText(adminSettingsForYear.activeSchoolYear) || storeText(dataStore.meta && dataStore.meta.schoolYear) || ''
 const allSubjects = (await dataStore.getSubjects())
   .filter(subject => (!subject.term || String(subject.term) === String(workingTerm)) &&
-    (!activeSchoolYear || !subject.schoolYear || String(subject.schoolYear) === activeSchoolYear))
+    (!activeSchoolYear || !subject.schoolYear || storeText(subject.schoolYear) === activeSchoolYear))
 const teachers = await dataStore.getTeachers()
 const sections = await dataStore.getSections()
 const assignments = dataStore.getAssignments ? await dataStore.getAssignments() : []

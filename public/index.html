@@ -4,9 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ATLAS · Dashboard</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
-  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="icon" type="image/jpeg" href="assets/atlas-sidebar-logo.jpg">
+  <link rel="apple-touch-icon" href="assets/atlas-sidebar-logo.jpg">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#0c2740">
   <meta name="application-name" content="ATLAS">
@@ -65,7 +64,7 @@
       background: #fff; flex: 0 0 38px; display: block;
       box-shadow: 0 1px 3px rgba(0,0,0,.4), 0 0 0 1px rgba(255,255,255,.18);
     }
-    .brand-mark img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 28%; display: block; }
+    .brand-mark img { width: 100%; height: 100%; object-fit: contain; display: block; }
     .brand-name { font-size: 17px; font-weight: 700; color: #fff; letter-spacing: .02em; }
     .brand-tag {
       font-size: 8.5px; letter-spacing: .12em; text-transform: uppercase;
@@ -321,7 +320,7 @@
   <div class="shell">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark"><img src="assets/atlas-mark.png" alt="ATLAS logo"></div>
+        <div class="brand-mark"><img src="assets/atlas-sidebar-logo.jpg" alt="ATLAS logo"></div>
         <div class="brand-name">ATLAS</div>
       </div>
       <div class="brand-tag">Automated Teaching Loads &amp;<br>Class Schedules</div>
@@ -633,10 +632,14 @@
       state.config = value(6);
       state.status = value(7);
       state.bell = (value(8) && value(8).bellSchedule) || [];
-      state.assignments = (value(9) && value(9).assignments) || [];
-      state.activities = (value(17) && value(17).activities) || [];
-      state.gradeStartTimes = (value(10) && value(10).gradeStartTimes) || {};
-      state.dataset = (value(11) && value(11).database) || null;
+      const assignmentPayload = value(9);
+      if (assignmentPayload && Array.isArray(assignmentPayload.assignments)) state.assignments = assignmentPayload.assignments;
+      const activityPayload = value(17);
+      if (activityPayload && Array.isArray(activityPayload.activities)) state.activities = activityPayload.activities;
+      const gradeStartPayload = value(10);
+      if (gradeStartPayload && gradeStartPayload.gradeStartTimes) state.gradeStartTimes = gradeStartPayload.gradeStartTimes;
+      const datasetPayload = value(11);
+      if (datasetPayload && datasetPayload.database) state.dataset = datasetPayload.database;
       state.settings = (value(12) && value(12).settings) || state.settings;
       const yearPayload = value(16);
       if (yearPayload && Array.isArray(yearPayload.years) && yearPayload.years.length) {
@@ -653,16 +656,21 @@
           }
         } catch (error) { /* storage unavailable */ }
       }
-      state.history = (value(13) && value(13).entries) || [];
-      state.members = (value(14) && value(14).members) || [];
-      state.archives = (value(15) && value(15).archives) || [];
+      const historyPayload = value(13);
+      if (historyPayload && Array.isArray(historyPayload.entries)) state.history = historyPayload.entries;
+      const membersPayload = value(14);
+      if (membersPayload && Array.isArray(membersPayload.members)) state.members = membersPayload.members;
+      const archivesPayload = value(15);
+      if (archivesPayload && Array.isArray(archivesPayload.archives)) state.archives = archivesPayload.archives;
       state.health = health;
 
       const online = Boolean(health);
-      state.subjects = (subjectPayload && subjectPayload.subjects) || [];
-      state.teachers = (teacherPayload && teacherPayload.teachers) || [];
-      state.sections = (sectionPayload && sectionPayload.sections) || [];
-      state.areas = (areaPayload && areaPayload.areas) || [];
+      // Handle partial failures: keep the previous data when an individual
+      // request fails instead of wiping the workspace.
+      if (subjectPayload && Array.isArray(subjectPayload.subjects)) state.subjects = subjectPayload.subjects;
+      if (teacherPayload && Array.isArray(teacherPayload.teachers)) state.teachers = teacherPayload.teachers;
+      if (sectionPayload && Array.isArray(sectionPayload.sections)) state.sections = sectionPayload.sections;
+      if (areaPayload && Array.isArray(areaPayload.areas)) state.areas = areaPayload.areas;
       state.sectionSchedules = {};
       state.bells = {};
       state.fridayBells = {};
@@ -2159,7 +2167,7 @@
         try {
           const result = await post("/admin/copy-subjects", { fromGrade: fromGrade, toGrades: toGrades, term: term });
           closeModal();
-          toast("Copied " + result.copied + " subject(s)" + (result.skipped ? " · " + result.skipped + " skipped" : ""));
+          toast("Copied " + result.copied + " subject(s)" + (result.skipped ? " · " + result.skipped + " skipped" : "") + (result.failed ? " · " + result.failed + " failed" : ""));
           await loadData(true);
         } catch (error) {
           toast("Copy failed: " + error.message, "error");
@@ -2250,6 +2258,8 @@
     }
 
     async function persistYears(message) {
+      state.years.forEach(year => { year.year = String(year.year || "").replace(/[–—]/g, "-"); });
+      state.schoolYear = String(state.schoolYear || "").replace(/[–—]/g, "-");
       const years = state.years.map(year => ({
         year: year.year,
         active: Boolean(year.active),
@@ -2294,7 +2304,7 @@
     }
 
     async function addYear() {
-      const value = (document.getElementById("newYear").value || "").trim();
+      const value = (document.getElementById("newYear").value || "").trim().replace(/[–—]/g, "-");
       if (!value) { toast("Enter a school year", "warn"); return; }
       if (state.years.some(year => year.year === value)) { toast("That school year already exists", "warn"); return; }
       syncTermInputs();
@@ -2308,16 +2318,21 @@
     }
 
     async function editYear(oldYear) {
-      const value = (prompt("Edit school year", oldYear) || "").trim();
+      const value = (prompt("Edit school year", oldYear) || "").trim().replace(/[–—]/g, "-");
       if (!value || value === oldYear) return;
       if (state.years.some(year => year.year === value)) { toast("That school year already exists", "warn"); return; }
       syncTermInputs();
       const year = state.years.find(item => item.year === oldYear);
       if (!year) return;
-      const affectedSubjects = (state.subjects || []).filter(subject => String(subject.schoolYear || "") === String(oldYear));
-      affectedSubjects.forEach(subject => { subject.schoolYear = value; });
+      const affectedSubjects = (state.subjects || []).filter(subject => subject.schoolYear === oldYear);
       if (affectedSubjects.length) {
-        try { await Promise.all(affectedSubjects.map(subject => post("/admin/subjects", { subject: subject, action: "update" }))); } catch (error) { toast("Subject link update failed: " + error.message, "error"); }
+        const results = await Promise.allSettled(affectedSubjects.map(subject => {
+          const updated = Object.assign({}, subject, { schoolYear: value });
+          return post("/admin/subjects", { subject: updated, action: "update" }).then(() => { subject.schoolYear = value; });
+        }));
+        const failed = results.filter(result => result.status === "rejected").length;
+        if (failed) toast("Subject link update: " + failed + " of " + affectedSubjects.length + " failed", "warn");
+        else toast("Subject links updated");
       }
       year.year = value;
       if (state.schoolYear === oldYear) state.schoolYear = value;
@@ -2328,7 +2343,7 @@
     }
 
     async function deleteYear(yearValue) {
-      const used = (state.subjects || []).filter(subject => String(subject.schoolYear || "") === String(yearValue)).length;
+      const used = (state.subjects || []).filter(subject => subject.schoolYear === yearValue).length;
       if (used) { toast("Cannot delete: " + used + " subject(s) use this school year", "warn"); return; }
       if (!confirm("Delete " + yearValue + "?")) return;
       syncTermInputs();
@@ -2349,7 +2364,7 @@
 
     async function deleteTerm(key) {
       const year = state.years.find(item => item.active) || state.years[0];
-      const used = (state.subjects || []).filter(subject => String(subject.term || "") === String(key) && String(subject.schoolYear || "") === String(year && year.year)).length;
+      const used = (state.subjects || []).filter(subject => String(subject.term || "") === String(key) && subject.schoolYear === (year && year.year)).length;
       if (used) { toast("Cannot delete: " + used + " subject(s) use this term", "warn"); return; }
       if (!confirm("Delete " + termLabel(key) + "?")) return;
       syncTermInputs();
