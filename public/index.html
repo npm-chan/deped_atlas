@@ -1297,7 +1297,7 @@
     }
 
     function defaultAdminSettingsClient() {
-      const wholeDay = { classStart: "07:00", classEnd: "15:00", amStart: "", amEnd: "", pmStart: "", pmEnd: "", periods: 7, periodLength: 60 };
+      const wholeDay = { classStart: "07:00", classEnd: "15:45", amStart: "", amEnd: "", pmStart: "", pmEnd: "", periods: 7, periodLength: 60 };
       return {
         schoolName: "ATLAS National High School",
         schoolLogo: null,
@@ -1379,7 +1379,7 @@
         : '<span class="muted">—</span>';
       return '<tr data-grade-row="' + grade + '"><td><strong>Grade ' + grade + "</strong></td>" +
         '<td>' + timeInput(config.classStart, "07:00", 'data-grade-field="classStart"') + "</td>" +
-        '<td>' + timeInput(config.classEnd, "15:00", 'data-grade-field="classEnd"') + "</td>" +
+        '<td>' + timeInput(config.classEnd, "15:45", 'data-grade-field="classEnd"') + "</td>" +
         "<td>" + shiftField("amStart") + "</td><td>" + shiftField("amEnd") + "</td>" +
         "<td>" + shiftField("pmStart") + "</td><td>" + shiftField("pmEnd") + "</td>" +
         "<td>" + numberInput(config.periods || 7, 1, 12, 'data-grade-field="periods"', 90) + "</td>" +
@@ -1632,7 +1632,7 @@
         const select = field("breakGroup");
         grades[grade] = {
           classStart: readTime("classStart", "07:00"),
-          classEnd: readTime("classEnd", "15:00"),
+          classEnd: readTime("classEnd", "15:45"),
           amStart: readTime("amStart", ""),
           amEnd: readTime("amEnd", ""),
           pmStart: readTime("pmStart", ""),

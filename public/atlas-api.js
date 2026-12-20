@@ -1732,7 +1732,7 @@ function defaultBreakGroups() {
   ];
 }
 function defaultGradeBells() {
-  const wholeDay = { classStart: "07:00", classEnd: "15:00", amStart: "", amEnd: "", pmStart: "", pmEnd: "", periods: 7, periodLength: 60 };
+  const wholeDay = { classStart: "07:00", classEnd: "15:45", amStart: "", amEnd: "", pmStart: "", pmEnd: "", periods: 7, periodLength: 60 };
   return {
     7: { ...wholeDay, classEnd: "15:45", breakGroup: "group-a" },
     8: { ...wholeDay, classEnd: "15:45", breakGroup: "group-a" },
