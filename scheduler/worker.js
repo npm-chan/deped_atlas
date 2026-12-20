@@ -2214,19 +2214,14 @@ function buildConfiguredBell(settings, grade, shift, program) {
     rows.push({ period: period, label: null, break: false, openTime: period > 7, start: formatMinutes(cursor), end: formatMinutes(cursor + periodLength), minutes: periodLength })
     cursor += periodLength
     breaks.filter(item => item.after === period).forEach(item => {
-      // A break after the final teaching period must not consume the whole
-      // Period 8 Open Time slot; skip it when no time would remain.
-      if (period === periods && periods <= 7 && finish != null && cursor + item.minutes >= finish) return
       rows.push({ period: null, label: item.label, break: true, openTime: false, start: formatMinutes(cursor), end: formatMinutes(cursor + item.minutes), minutes: item.minutes })
       cursor += item.minutes
     })
   }
-  let openEnd = finish == null ? cursor : Math.max(cursor, finish)
-  if (periods <= 7) {
-    // Period 8 is always the Open Time slot for admin activities on Mon-Thu.
-    if (openEnd <= cursor) openEnd = cursor + periodLength
-    rows.push({ period: periods + 1, label: null, break: false, openTime: true, start: formatMinutes(cursor), end: formatMinutes(openEnd), minutes: openEnd - cursor })
-  } else if (openEnd > cursor) {
+  const openEnd = finish == null ? cursor : Math.max(cursor, finish)
+  // Period 8 is Open Time for admin activities. It uses only the time left
+  // after the bell schedule's breaks, so it does not replace Afternoon Break.
+  if (openEnd > cursor) {
     rows.push({ period: periods + 1, label: null, break: false, openTime: true, start: formatMinutes(cursor), end: formatMinutes(openEnd), minutes: openEnd - cursor })
   }
   const programKey = normalizeProgram(program)
