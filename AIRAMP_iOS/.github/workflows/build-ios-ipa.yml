@@ -4,8 +4,8 @@ name: Build iOS IPA (unsigned)
 # Download the artifact "AIRA-unsigned-ipa-<runner>", then sign/install it with
 # Sideloadly, AltStore or Apple Configurator.
 #
-# GitHub-hosted macOS runners can have long queues. The job tries three runner
-# images in parallel; use the artifact from whichever job succeeds.
+# GitHub-hosted macOS runners can have long queues. The job tries several
+# runner images in parallel; use the artifact from whichever job succeeds.
 
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [xcode-27, macos-15, macos-26, macos-26-intel]
+        runner: [xcode-27, macos-26-intel, macos-15-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
 
@@ -31,7 +31,7 @@ jobs:
         with:
           flutter-version: '3.50.4'
           channel: stable
-          cache: true
+          cache: false
 
       - name: Show Flutter version
         run: flutter --version
@@ -40,7 +40,27 @@ jobs:
         run: flutter pub get
 
       - name: Build iOS release (no code signing)
-        run: flutter build ios --release --no-codesign
+        shell: bash
+        run: |
+          set -o pipefail
+          flutter build ios --release --no-codesign 2>&1 | tee build_ios.log
+
+      - name: Report build errors
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "### Build diagnostics (${{ matrix.runner }})"
+            echo '```'
+            flutter --version 2>&1 || true
+            xcodebuild -version 2>&1 || true
+            echo '--- matching lines ---'
+            grep -n -iE "error|failed|exception|unable|could not|requires|minimum|not found|denied" build_ios.log 2>/dev/null | tail -n 12 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          grep -iE "error|failed|exception|unable|could not|requires|minimum|not found|denied" build_ios.log 2>/dev/null | tail -n 10 | while IFS= read -r line; do
+            echo "::error::${line:0:800}"
+          done || true
 
       - name: Package unsigned IPA
         run: |
@@ -58,3 +78,11 @@ jobs:
           name: AIRA-unsigned-ipa-${{ matrix.runner }}
           path: AIRA-*-unsigned.ipa
           if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.runner }}
+          path: build_ios.log
+          if-no-files-found: ignore
