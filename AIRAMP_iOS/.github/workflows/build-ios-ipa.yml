@@ -1,8 +1,11 @@
 name: Build iOS IPA (unsigned)
 
 # Builds an unsigned iPhone package (.ipa) on a free GitHub macOS runner.
-# Download the artifact "AIRA-unsigned-ipa", then sign/install it with
+# Download the artifact "AIRA-unsigned-ipa-<runner>", then sign/install it with
 # Sideloadly, AltStore or Apple Configurator.
+#
+# GitHub-hosted macOS runners can have long queues. The job tries three runner
+# images in parallel; use the artifact from whichever job succeeds.
 
 on:
   workflow_dispatch:
@@ -12,7 +15,11 @@ on:
 
 jobs:
   build-ipa:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26-intel, macos-26, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
 
     steps:
@@ -48,6 +55,6 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AIRA-unsigned-ipa
+          name: AIRA-unsigned-ipa-${{ matrix.runner }}
           path: AIRA-*-unsigned.ipa
           if-no-files-found: error
