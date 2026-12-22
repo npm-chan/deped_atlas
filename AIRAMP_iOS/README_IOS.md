@@ -1,0 +1,128 @@
+# AIRA (AIRAMP) — iOS / iPhone App
+
+Ito ang iOS na bersyon ng AIRAMP Flutter app. **Pareho ang lahat ng features** sa orihinal — walang tinanggal o binagong feature. Ang `ios/` folder at ang mga setting nito lang ang inayos para tumakbo at ma-install sa iPhone.
+
+---
+
+## Mahalagang paalala tungkol sa `.ipa`
+
+Ang `.ipa` ay ang file na naka-install sa iPhone. Para makabuo ng `.ipa`, kailangan ng:
+
+1. **macOS + Xcode** (para i-compile ang iOS app), at
+2. **Apple account** (libreng Apple ID para sa sariling iPhone, o Apple Developer Program para sa TestFlight / App Store).
+
+Ang machine na ginamit sa paggawa nito ay Linux, kaya **hindi ito makakagawa ng `.ipa` nang mag-isa**. Nasa ibaba ang tatlong paraan para makuha ang `.ipa` at mailagay sa iPhone.
+
+---
+
+## Paraan A — Libre, walang Mac (GitHub Actions)
+
+Gumagamit ito ng libreng macOS build machine ng GitHub.
+
+1. I-push ang folder na ito sa GitHub (o kung nasa repository na, i-push ang `AIRAMP_iOS` at ang workflow sa `.github/workflows/build-ios-ipa.yml`).
+2. Sa GitHub, buksan ang **Actions** → **Build iOS IPA (unsigned)** → **Run workflow**.
+3. Maghintay ng mga 5–15 minuto. I-download ang artifact **AIRA-unsigned-ipa** → `AIRA-1.0.0-unsigned.ipa`.
+4. Sa Windows o Mac, i-install ang `.ipa` sa iPhone gamit ang **Sideloadly** (https://sideloadly.io) o **AltStore**:
+   - Ikabit ang iPhone sa computer.
+   - I-drop ang `.ipa` sa Sideloadly.
+   - Ilagay ang Apple ID at password (ang Apple ID lang ang dinaan sa Sideloadly, hindi ang naka-save sa app).
+   - Pindutin ang **Start**.
+5. Sa iPhone: **Settings → General → VPN & Device Management** → i-trust ang developer.
+   Sa iOS 16 pataas, buksan muna ang **Settings → Privacy & Security → Developer Mode** kung hihilingin ito, tapos i-restart ang iPhone.
+
+Paalala para sa libreng Apple ID:
+- 7 araw lang ang bisa ng app, tapos i-install ulit gamit ang Sideloadly.
+- May limit ang Apple sa bilang ng apps na naka-sign gamit ang libreng Apple ID.
+
+---
+
+## Paraan B — May Mac (Xcode + Flutter)
+
+Kailangan: macOS, Xcode, Flutter 3.50.4 (o mas bago), at CocoaPods (`sudo gem install cocoapods` — kailangan ito ng 3 plugins: `flutter_local_notifications`, `flutter_tts`, `path_provider_foundation`; kusa nang gagawa ng Podfile ang Flutter). Sa GitHub Actions runner, naka-install na ang CocoaPods.
+
+```bash
+cd AIRAMP_iOS
+flutter pub get
+./scripts/build_ios_ipa.sh --unsigned
+```
+
+Lalabas ang file sa: `dist/AIRA-1.0.0-unsigned.ipa`.
+
+Para direktang ilagay sa naka-kabit na iPhone (libreng Apple ID, Personal Team):
+
+```bash
+open ios/Runner.xcworkspace
+```
+
+Sa Xcode:
+1. Piliin ang **Runner** sa kaliwa.
+2. Buksan ang **Signing & Capabilities**.
+3. Sa **Team**, piliin ang iyong Apple ID (Personal Team).
+4. Piliin ang naka-kabit na iPhone sa taas, tapos pindutin ang **Run** (▶).
+
+---
+
+## Paraan C — Signed `.ipa` / TestFlight / App Store (bayad na Apple Developer)
+
+Kailangan ng Apple Developer Program ($99/taon) at **Team ID** (makikita sa https://developer.apple.com/account → Membership details).
+
+```bash
+cd AIRAMP_iOS
+
+# Ad-hoc (para sa mga iPhone na nakarehistro sa developer account)
+TEAM_ID=XXXXXXXXXX ./scripts/build_ios_ipa.sh --signed --method ad-hoc
+
+# App Store / TestFlight
+TEAM_ID=XXXXXXXXXX ./scripts/build_ios_ipa.sh --signed --method app-store
+```
+
+Ang `.ipa` ay lalabas sa `dist/`. Para sa TestFlight/App Store, i-upload ito gamit ang **Transporter** app o ang **Xcode → Organizer → Distribute App**.
+
+Ang script ay gumagawa ng `ios/Flutter/Team.xcconfig` (hindi kasama sa git) para sa Team ID. Puwede ring direktang i-set ang Team sa Xcode → Signing & Capabilities.
+
+---
+
+## Mga iOS setup na naidagdag
+
+| Bahagi | Detalye |
+|---|---|
+| Bundle ID | `com.aral.airamp` (palitan sa Xcode → Runner → Signing & Capabilities kung iba ang gusto; irehistro din sa Apple Developer at Firebase kung gagamitin) |
+| App name sa home screen | `AIRA` |
+| Minimum iOS | iOS 15.0 (kailangan ng Firebase iOS SDK) |
+| App icon | AIRA mascot, kumpleto ang lahat ng iOS sizes (20×20 hanggang 1024×1024) |
+| Launch screen | Dark navy (`#0A1420`) na may AIRA mascot |
+| Permissions (Info.plist) | Camera (QR scan), Photo Library (pag-upload ng profile photo, files, submissions), Photo Library Add (pag-save ng documents) |
+| Notifications | Naka-set ang notification delegate sa `AppDelegate.swift` para lumabas ang local alerts habang bukas ang app |
+| Pag-open ng na-download na file | Gumagamit ng `open_filex` sa iPhone (nasa dependencies na ito dati) |
+| Export compliance | `ITSAppUsesNonExemptEncryption = false` |
+| Swift Package Manager | Naka-enable (default ng Flutter 3.44+); 15 iOS plugins ang kasama |
+
+### Tungkol sa Firebase sa iOS
+
+Ang `lib/firebase_options.dart` ay may config para sa **web** at **android** lang (gaya ng orihinal). Sa iPhone, dinaanan nito ang web config. Ang **Supabase** pa rin ang pangunahing database at realtime chat, kaya gumagana ang app kahit hindi pa nakarehistro ang iOS app sa Firebase.
+
+Kung gusto mong gumana rin ang Firebase iOS SDK (hal. Firebase Auth / Firestore SDK) sa iPhone:
+
+1. Buksan ang Firebase Console → project `aira-demo-live` → **Add app** → **iOS**.
+2. Ilagay ang bundle ID: `com.aral.airamp`.
+3. I-download ang `GoogleService-Info.plist` at ilagay sa `ios/Runner/`.
+4. Idagdag ang `ios` na `FirebaseOptions` (mula sa `GoogleService-Info.plist`) sa `lib/firebase_options.dart` at idagdag ang `case TargetPlatform.iOS: return ios;`.
+
+---
+
+## Mga file na mahalaga
+
+```
+AIRAMP_iOS/
+├── lib/                      # Dart code (pareho sa orihinal, plus iOS file-open fix)
+├── assets/                   # Images at audio
+├── ios/                      # Xcode project (naka-configure na)
+│   ├── Runner.xcodeproj/
+│   ├── Runner/Info.plist     # Permissions, app name, display settings
+│   ├── Runner/AppDelegate.swift
+│   └── Runner/Assets.xcassets/  # App icon at launch image
+├── scripts/build_ios_ipa.sh  # Build script para sa macOS
+├── .github/workflows/build-ios-ipa.yml  # Libreng macOS build sa GitHub Actions
+├── pubspec.yaml
+└── pubspec.lock
+```
