@@ -3,7 +3,10 @@ name: Publish iOS IPA release
 # Takes the unsigned .ipa from "Build iOS IPA (unsigned)" and attaches it to a
 # GitHub Release so anyone can download the file without logging in.
 #
-# How to run (works from main or any branch):
+# Automatic: when "Build iOS IPA (unsigned)" finishes and has an IPA artifact,
+# this workflow runs by itself and publishes the new .ipa.
+#
+# Manual (works from main or any branch):
 #   - Actions -> "Publish iOS IPA release" -> Run workflow (no inputs needed;
 #     it uses the newest build that still has an IPA artifact)
 #   - Push a tag like ios-publish-1.0.0
@@ -11,6 +14,9 @@ name: Publish iOS IPA release
 # (default ios-v<version>, taken from the .ipa file name).
 
 on:
+  workflow_run:
+    workflows: ["Build iOS IPA (unsigned)"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       build_run_id:
@@ -40,10 +46,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
           INPUT_RUN_ID: ${{ inputs.build_run_id }}
         run: |
           set -euo pipefail
-          if [ -n "$INPUT_RUN_ID" ]; then
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            RUN_ID="$WORKFLOW_RUN_ID"
+          elif [ -n "$INPUT_RUN_ID" ]; then
             RUN_ID="$INPUT_RUN_ID"
           else
             RUN_ID="$(gh api "/repos/$REPO/actions/artifacts?per_page=100" \
