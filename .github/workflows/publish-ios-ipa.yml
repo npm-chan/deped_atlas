@@ -5,6 +5,10 @@ name: Publish iOS IPA release
 
 on:
   push:
+    branches:
+      - 'freebuff/**'
+    paths:
+      - '.github/workflows/publish-ios-ipa.yml'
     tags:
       - 'ios-publish-*'
   workflow_dispatch:
