@@ -13,6 +13,8 @@ on:
     branches:
       - 'main'
       - 'freebuff/**'
+    paths:
+      - 'AIRAMP_iOS/**'
     tags:
       - 'ios-v*'
 

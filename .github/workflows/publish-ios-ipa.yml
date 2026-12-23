@@ -39,10 +39,10 @@ jobs:
       - name: Unpack artifact
         run: |
           set -euo pipefail
-          cd dist
-          for f in *.zip; do unzip -o "$f"; done
-          rm -f *.zip
-          IPA="$(ls AIRA-*-unsigned.ipa | head -n 1)"
+          if ! ls dist/AIRA-*-unsigned.ipa >/dev/null 2>&1; then
+            for f in dist/*.zip; do unzip -o "$f" -d dist; done
+          fi
+          IPA="$(ls dist/AIRA-*-unsigned.ipa | head -n 1)"
           mv "$IPA" "$GITHUB_WORKSPACE/$IPA"
           ls -lh "$GITHUB_WORKSPACE/$IPA"
 
