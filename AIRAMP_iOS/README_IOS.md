@@ -46,7 +46,7 @@ Paalala para sa libreng Apple ID:
 1. I-push ang pagbabago sa `AIRAMP_iOS` (o pindutin ang **Run workflow** sa Actions tab).
 2. Buksan ang **Actions** → **Build iOS IPA (unsigned)** → hintayin ang job na `macos-26-intel` o `macos-15-intel`.
 3. I-download ang artifact **AIRA-unsigned-ipa-<runner>**.
-4. Publish workflow: **Publish iOS IPA release** (kapag nabago ang `.github/workflows/publish-ios-ipa.yml`) o `workflow_dispatch` na may `build_run_id` ng build run.
+4. Publish sa GitHub Release: buksan ang **Actions** → **Publish iOS IPA release** → **Run workflow** (walang kailangang ilagay — kukunin nito ang pinakabagong build na may IPA artifact), o mag-push ng tag na `ios-publish-*`. Puwede ring maglagay ng `build_run_id` at `release_tag` kung gusto ng tiyak na build o tag.
 
 ---
 

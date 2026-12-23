@@ -12,7 +12,6 @@ on:
   push:
     branches:
       - 'main'
-      - 'freebuff/**'
     paths:
       - 'AIRAMP_iOS/lib/**'
       - 'AIRAMP_iOS/ios/**'

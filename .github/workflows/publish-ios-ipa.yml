@@ -1,22 +1,29 @@
 name: Publish iOS IPA release
 
-# Takes the IPA artifact from a finished "Build iOS IPA (unsigned)" run and
-# attaches it to a GitHub Release so anyone can download the .ipa directly.
+# Takes the unsigned .ipa from "Build iOS IPA (unsigned)" and attaches it to a
+# GitHub Release so anyone can download the file without logging in.
+#
+# How to run (works from main or any branch):
+#   - Actions -> "Publish iOS IPA release" -> Run workflow (no inputs needed;
+#     it uses the newest build that still has an IPA artifact)
+#   - Push a tag like ios-publish-1.0.0
+# Optional inputs: build_run_id (a specific build run) and release_tag
+# (default ios-v<version>, taken from the .ipa file name).
 
 on:
-  push:
-    branches:
-      - 'freebuff/**'
-    paths:
-      - '.github/workflows/publish-ios-ipa.yml'
-    tags:
-      - 'ios-publish-*'
   workflow_dispatch:
     inputs:
       build_run_id:
-        description: 'Workflow run ID that contains the IPA artifact'
-        required: true
-        default: '51138350182'
+        description: 'Build run ID (optional; empty = newest build with an IPA artifact)'
+        required: false
+        default: ''
+      release_tag:
+        description: 'Release tag (optional; empty = ios-v<version>)'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'ios-publish-*'
 
 permissions:
   contents: write
@@ -28,31 +35,64 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - name: Download IPA artifact from the build run
+      - name: Resolve build run
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          INPUT_RUN_ID: ${{ inputs.build_run_id }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_RUN_ID" ]; then
+            RUN_ID="$INPUT_RUN_ID"
+          else
+            RUN_ID="$(gh api "/repos/$REPO/actions/artifacts?per_page=100" \
+              --jq '[.artifacts[] | select(.name | startswith("AIRA-unsigned-ipa-")) | select(.expired == false)] | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          fi
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::No IPA artifact found. Run 'Build iOS IPA (unsigned)' first, or give build_run_id."
+            exit 1
+          fi
+          echo "Using build run $RUN_ID"
+          echo "run_id=$RUN_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Download IPA artifact
         uses: actions/download-artifact@v4
         with:
-          name: AIRA-unsigned-ipa-macos-26-intel
+          pattern: AIRA-unsigned-ipa-*
           path: dist
-          run-id: ${{ inputs.build_run_id || '51138350182' }}
+          run-id: ${{ steps.resolve.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Unpack artifact
+        id: unpack
         run: |
           set -euo pipefail
           while IFS= read -r z; do unzip -o "$z" -d "$(dirname "$z")"; done < <(find dist -name '*.zip')
-          IPA="$(cd dist && ls AIRA-*-unsigned.ipa | head -n 1)"
-          mv "dist/$IPA" "$GITHUB_WORKSPACE/$IPA"
-          ls -lh "$GITHUB_WORKSPACE/$IPA"
+          IPA="$(find dist -name 'AIRA-*-unsigned.ipa' | sort | head -n 1)"
+          if [ -z "$IPA" ]; then
+            echo "::error::No .ipa file inside the downloaded artifacts."
+            exit 1
+          fi
+          IPA_NAME="$(basename "$IPA")"
+          mv "$IPA" "$GITHUB_WORKSPACE/$IPA_NAME"
+          ls -lh "$GITHUB_WORKSPACE/$IPA_NAME"
+          echo "ipa=$IPA_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          IPA_NAME: ${{ steps.unpack.outputs.ipa }}
+          INPUT_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          TAG="ios-v1.0.0"
-          REPO="$GITHUB_REPOSITORY"
-          IPA="$(ls "$GITHUB_WORKSPACE"/AIRA-*-unsigned.ipa | head -n 1)"
-          NOTES="Unsigned iPhone build of AIRA (AIRAMP) 1.0.0. Bundle ID: com.aral.airamp. Download the .ipa and install it on your iPhone with Sideloadly or AltStore using your Apple ID, or sign it with your own Apple Developer certificate."
+          IPA="$GITHUB_WORKSPACE/$IPA_NAME"
+          VERSION="${IPA_NAME#AIRA-}"
+          VERSION="${VERSION%-unsigned.ipa}"
+          TAG="${INPUT_TAG:-ios-v$VERSION}"
+          TITLE="AIRA $VERSION for iPhone (unsigned IPA)"
+          NOTES="Unsigned iPhone build of AIRA (AIRAMP) $VERSION. Bundle ID: com.aral.airamp. Download the .ipa and install it on your iPhone with Sideloadly or AltStore using your Apple ID, or sign it with your own Apple Developer certificate."
           run_gh() {
             local out
             if ! out="$(gh "$@" 2>&1)"; then
@@ -63,5 +103,5 @@ jobs:
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             run_gh release upload "$TAG" "$IPA" --repo "$REPO" --clobber
           else
-            run_gh release create "$TAG" "$IPA" --repo "$REPO" --title "AIRA 1.0.0 for iPhone (unsigned IPA)" --notes "$NOTES"
+            run_gh release create "$TAG" "$IPA" --repo "$REPO" --title "$TITLE" --notes "$NOTES"
           fi
