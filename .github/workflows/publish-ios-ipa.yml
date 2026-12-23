@@ -39,11 +39,9 @@ jobs:
       - name: Unpack artifact
         run: |
           set -euo pipefail
-          if ! ls dist/AIRA-*-unsigned.ipa >/dev/null 2>&1; then
-            for f in dist/*.zip; do unzip -o "$f" -d dist; done
-          fi
-          IPA="$(ls dist/AIRA-*-unsigned.ipa | head -n 1)"
-          mv "$IPA" "$GITHUB_WORKSPACE/$IPA"
+          while IFS= read -r z; do unzip -o "$z" -d "$(dirname "$z")"; done < <(find dist -name '*.zip')
+          IPA="$(cd dist && ls AIRA-*-unsigned.ipa | head -n 1)"
+          mv "dist/$IPA" "$GITHUB_WORKSPACE/$IPA"
           ls -lh "$GITHUB_WORKSPACE/$IPA"
 
       - name: Publish GitHub Release
