@@ -76,9 +76,9 @@ Sa Xcode:
 
 ---
 
-## Paraan C — Signed `.ipa` / TestFlight / App Store (bayad na Apple Developer)
+## Paraan C — Signed `.ipa` / TestFlight / App Store (bayad na Apple Developer, galing sa Mac)
 
-Kailangan ng Apple Developer Program ($99/taon) at **Team ID** (makikita sa https://developer.apple.com/account → Membership details).
+Kailangan ng Apple Developer Program ($99/taon) at **Team ID** (makikita sa https://developer.apple.com/account → Membership details). Naka-sign in ka dapat sa Xcode (Settings → Accounts), o gumamit ng App Store Connect API key (tingnan ang Paraan D).
 
 ```bash
 cd AIRAMP_iOS
@@ -86,13 +86,48 @@ cd AIRAMP_iOS
 # Ad-hoc (para sa mga iPhone na nakarehistro sa developer account)
 TEAM_ID=XXXXXXXXXX ./scripts/build_ios_ipa.sh --signed --method ad-hoc
 
-# App Store / TestFlight
-TEAM_ID=XXXXXXXXXX ./scripts/build_ios_ipa.sh --signed --method app-store
+# TestFlight / App Store
+TEAM_ID=XXXXXXXXXX ./scripts/build_ios_ipa.sh --signed --method testflight --build-number 3
 ```
 
-Ang `.ipa` ay lalabas sa `dist/`. Para sa TestFlight/App Store, i-upload ito gamit ang **Transporter** app o ang **Xcode → Organizer → Distribute App**.
+Ang `.ipa` ay lalabas sa `dist/` (`AIRA-1.0.0-testflight.ipa` o `AIRA-1.0.0-ad-hoc.ipa`). Para sa TestFlight/App Store, i-upload ito gamit ang **Transporter** app o ang **Xcode → Organizer → Distribute App**.
 
 Ang script ay gumagawa ng `ios/Flutter/Team.xcconfig` (hindi kasama sa git) para sa Team ID. Puwede ring direktang i-set ang Team sa Xcode → Signing & Capabilities.
+
+---
+
+## Paraan D — Signed build sa GitHub Actions (TestFlight o ad-hoc)
+
+Dito hindi na kailangan ng Sideloadly. Nasa workflow na `.github/workflows/build-ios-ipa-signed.yml` ang buong signed build: kusa itong humihingi sa Apple ng distribution certificate at provisioning profile (automatic signing), gumagawa ng signed `.ipa`, at puwedeng mag-upload sa TestFlight.
+
+### 1. Gumawa ng App Store Connect API key
+
+1. Buksan ang https://appstoreconnect.apple.com → **Users and Access** → **Integrations** → **App Store Connect API** → **Team Keys** → **+**.
+2. Pangalanan (hal. `github-actions`) at bigyan ng role na **Admin** (kailangan ito para makagawa ng distribution certificate ang `xcodebuild`).
+3. I-download ang `AuthKey_XXXXXXXXXX.p8` (isang beses lang ito makikita).
+4. Kopyahin ang **Key ID** at ang **Issuer ID** (nasa itaas ng listahan).
+
+### 2. Ilagay ang secrets sa GitHub
+
+Sa repo: **Settings → Secrets and variables → Actions → New repository secret**:
+
+| Secret | Halaga |
+|---|---|
+| `IOS_TEAM_ID` | Team ID sa https://developer.apple.com/account → Membership details |
+| `APPSTORE_API_KEY_ID` | Key ID ng API key |
+| `APPSTORE_API_ISSUER_ID` | Issuer ID |
+| `APPSTORE_API_PRIVATE_KEY` | Buong nilalaman ng `AuthKey_XXXXXXXXXX.p8` (kasama ang `-----BEGIN PRIVATE KEY-----` at `-----END PRIVATE KEY-----`) |
+
+Paalala: para sa TestFlight, kailangan may app record na sa App Store Connect na may bundle ID `com.aral.airamp` (My Apps → + → New App). Kung ad-hoc, irehistro muna ang UDID ng iPhone sa https://developer.apple.com/account → Devices.
+
+### 3. Patakbuhin ang workflow
+
+1. Buksan ang **Actions** → **Build signed iOS IPA (TestFlight / ad-hoc)** → **Run workflow**.
+2. Piliin ang **Build type**: `testflight` o `ad-hoc`.
+3. Kusa nang itinatakda ang build number sa GitHub run number para laging bago ang upload sa TestFlight. Puwede ring maglagay ng sariling `build_number` (mas mataas dapat kaysa sa huling na-upload).
+4. Pagkatapos: nasa artifact **AIRA-signed-ipa-testflight** o **AIRA-signed-ipa-ad-hoc** ang signed `.ipa`.
+   - `testflight`: naka-upload na sa App Store Connect kung naka-on ang **Upload to TestFlight**; hintayin ang processing (mga ilang minuto) bago lumabas sa TestFlight. Puwede ring i-upload nang manwal ang `.ipa` gamit ang **Transporter**.
+   - `ad-hoc`: i-install ang `.ipa` sa mga nakarehistrong iPhone gamit ang Apple Configurator, Xcode, o install link (hal. Diawi).
 
 ---
 
@@ -136,7 +171,9 @@ AIRAMP_iOS/
 │   ├── Runner/AppDelegate.swift
 │   └── Runner/Assets.xcassets/  # App icon at launch image
 ├── scripts/build_ios_ipa.sh  # Build script para sa macOS
-├── .github/workflows/build-ios-ipa.yml  # Libreng macOS build sa GitHub Actions
+├── .github/workflows/build-ios-ipa.yml  # Libreng macOS build sa GitHub Actions (unsigned)
+├── .github/workflows/build-ios-ipa-signed.yml  # Signed build (TestFlight / ad-hoc)
+├── .github/workflows/publish-ios-ipa.yml  # Release sa GitHub Releases
 ├── pubspec.yaml
 └── pubspec.lock
 ```

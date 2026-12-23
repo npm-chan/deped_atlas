@@ -1,0 +1,241 @@
+name: Build signed iOS IPA (TestFlight / ad-hoc)
+
+# Builds AIRA (AIRAMP) with a real Apple Developer signature, so the .ipa can
+# be installed without Sideloadly:
+#   - method=testflight : App Store Connect export, uploaded to TestFlight
+#                         (set upload_to_testflight=false to only get the .ipa)
+#   - method=ad-hoc     : installs only on iPhones whose UDID is registered in
+#                         your Apple Developer account (Devices)
+#
+# Repository secrets needed (Settings -> Secrets and variables -> Actions):
+#   IOS_TEAM_ID                Apple Developer Team ID (Membership details)
+#   APPSTORE_API_KEY_ID        App Store Connect API key ID (Team key, role Admin)
+#   APPSTORE_API_ISSUER_ID     App Store Connect API issuer ID
+#   APPSTORE_API_PRIVATE_KEY   Contents of AuthKey_<KEY_ID>.p8
+#
+# Signing is automatic: xcodebuild asks Apple for the distribution certificate
+# and provisioning profile with the API key. Nothing is stored in the repo.
+
+on:
+  workflow_dispatch:
+    inputs:
+      method:
+        description: 'Build type'
+        type: choice
+        options:
+          - testflight
+          - ad-hoc
+        default: testflight
+      upload_to_testflight:
+        description: 'Upload to TestFlight (testflight method only)'
+        type: boolean
+        default: true
+      build_number:
+        description: 'Build number (optional; default = GitHub run number; must be higher than the last TestFlight build)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build-signed-ipa:
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+
+    env:
+      WORK_DIR: AIRAMP_iOS
+      KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+      ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+      TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+      METHOD: ${{ inputs.method }}
+      BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check signing secrets
+        env:
+          PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+        run: |
+          missing=()
+          [ -n "$TEAM_ID" ] || missing+=("IOS_TEAM_ID")
+          [ -n "$KEY_ID" ] || missing+=("APPSTORE_API_KEY_ID")
+          [ -n "$ISSUER_ID" ] || missing+=("APPSTORE_API_ISSUER_ID")
+          [ -n "$PRIVATE_KEY" ] || missing+=("APPSTORE_API_PRIVATE_KEY")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing repository secrets: ${missing[*]}. See AIRAMP_iOS/README_IOS.md (Paraan D)."
+            exit 1
+          fi
+
+      - name: Select Xcode 26 or newer
+        run: |
+          set -euo pipefail
+          # App Store Connect refuses uploads built with Xcode older than 26.
+          BEST=""
+          BEST_VER=""
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app" ] || continue
+            ver="$(defaults read "$app/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo 0)"
+            major="${ver%%.*}"
+            case "$major" in (''|*[!0-9]*) continue ;; esac
+            [ "$major" -ge 26 ] || continue
+            if [ -z "$BEST" ] || [ "$(printf '%s\n%s\n' "$BEST_VER" "$ver" | sort -V | tail -n 1)" = "$ver" ]; then
+              BEST="$app"
+              BEST_VER="$ver"
+            fi
+          done
+          if [ -n "$BEST" ]; then
+            sudo xcode-select -s "$BEST"
+          else
+            echo "::warning::No Xcode 26 or newer found in /Applications. Using the runner default."
+          fi
+          xcodebuild -version
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+          cache: false
+
+      - name: Write App Store Connect API key
+        env:
+          PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/asc"
+          chmod 700 "$RUNNER_TEMP/asc"
+          printf '%s' "$PRIVATE_KEY" > "$RUNNER_TEMP/asc/AuthKey_${KEY_ID}.p8"
+          chmod 600 "$RUNNER_TEMP/asc/AuthKey_${KEY_ID}.p8"
+
+      - name: Prepare Flutter build (no signing)
+        working-directory: AIRAMP_iOS
+        run: |
+          set -euo pipefail
+          flutter --version
+          flutter pub get
+          flutter build ios --release --no-codesign --build-number "$BUILD_NUMBER"
+
+      - name: Write ExportOptions.plist
+        working-directory: AIRAMP_iOS
+        run: |
+          set -euo pipefail
+          XCODE_MAJOR="$(xcodebuild -version | awk '/^Xcode /{split($2,v,"."); print v[1]; exit}')"
+          if [ "$METHOD" = "ad-hoc" ]; then
+            if [ "$XCODE_MAJOR" -ge 26 ]; then EXPORT_METHOD="release-testing"; else EXPORT_METHOD="ad-hoc"; fi
+          else
+            if [ "$XCODE_MAJOR" -ge 26 ]; then EXPORT_METHOD="app-store-connect"; else EXPORT_METHOD="app-store"; fi
+          fi
+          echo "Xcode $XCODE_MAJOR -> export method $EXPORT_METHOD"
+          mkdir -p build/ios
+          cat > build/ios/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>${EXPORT_METHOD}</string>
+            <key>teamID</key>
+            <string>${TEAM_ID}</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>destination</key>
+            <string>export</string>
+            <key>stripSwiftSymbols</key>
+            <true/>
+            <key>compileBitcode</key>
+            <false/>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+          </dict>
+          </plist>
+          EOF
+
+      - name: Archive (automatic signing)
+        working-directory: AIRAMP_iOS
+        run: |
+          set -euo pipefail
+          rm -rf build/ios/Runner.xcarchive
+          xcodebuild archive \
+            -workspace ios/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/ios/Runner.xcarchive \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${KEY_ID}.p8" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+
+      - name: Export signed IPA
+        working-directory: AIRAMP_iOS
+        run: |
+          set -euo pipefail
+          rm -rf build/ios/ipa
+          xcodebuild -exportArchive \
+            -archivePath build/ios/Runner.xcarchive \
+            -exportPath build/ios/ipa \
+            -exportOptionsPlist build/ios/ExportOptions.plist \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey_${KEY_ID}.p8" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER_ID"
+
+      - name: Check signature and collect IPA
+        working-directory: AIRAMP_iOS
+        run: |
+          set -euo pipefail
+          SRC="$(find build/ios/ipa -maxdepth 1 -name '*.ipa' | head -n 1)"
+          if [ -z "$SRC" ]; then
+            echo "::error::No signed .ipa was exported. Check the signing key, team ID and bundle ID."
+            exit 1
+          fi
+          VERSION="$(grep -E '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)"
+          mkdir -p dist
+          OUT="dist/AIRA-${VERSION}-${METHOD}.ipa"
+          cp "$SRC" "$OUT"
+          echo "ipa=$OUT" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT" "$SRC"
+          TMP="$(mktemp -d)"
+          unzip -q "$OUT" -d "$TMP"
+          echo "--- code signature ---"
+          codesign -dv "$TMP/Payload/Runner.app" 2>&1 | grep -E "Identifier|TeamIdentifier|Authority" || true
+          echo "--- provisioning profile ---"
+          if security cms -D -i "$TMP/Payload/Runner.app/embedded.mobileprovision" > "$TMP/profile.plist" 2>/dev/null; then
+            /usr/libexec/PlistBuddy -c "Print :Name" "$TMP/profile.plist" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Print :ExpirationDate" "$TMP/profile.plist" 2>/dev/null || true
+            echo "Registered devices: $(/usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$TMP/profile.plist" 2>/dev/null | grep -c 'UDID' || true)"
+          else
+            echo "No embedded.mobileprovision found."
+          fi
+          rm -rf "$TMP"
+        id: ipa
+
+      - name: Upload signed IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AIRA-signed-ipa-${{ inputs.method }}
+          path: AIRAMP_iOS/dist/AIRA-*-${{ inputs.method }}.ipa
+          if-no-files-found: error
+
+      - name: Upload to TestFlight
+        if: ${{ inputs.method == 'testflight' && inputs.upload_to_testflight }}
+        run: |
+          set -euo pipefail
+          IPA="$(ls AIRAMP_iOS/dist/AIRA-*-testflight.ipa | head -n 1)"
+          # altool finds the key by this exact path and file name.
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          cp "$RUNNER_TEMP/asc/AuthKey_${KEY_ID}.p8" "$HOME/.appstoreconnect/private_keys/"
+          xcrun altool --upload-app -f "$IPA" -t ios --apiKey "$KEY_ID" --apiIssuer "$ISSUER_ID"
+
+      - name: Remove the API key
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/asc" "$HOME/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8"
