@@ -1,0 +1,57 @@
+name: Publish iOS IPA release
+
+# Takes the IPA artifact from a finished "Build iOS IPA (unsigned)" run and
+# attaches it to a GitHub Release so anyone can download the .ipa directly.
+
+on:
+  push:
+    tags:
+      - 'ios-publish-*'
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: 'Workflow run ID that contains the IPA artifact'
+        required: true
+        default: '51138350182'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Download IPA artifact from the build run
+        uses: actions/download-artifact@v4
+        with:
+          name: AIRA-unsigned-ipa-macos-26-intel
+          path: dist
+          run-id: ${{ inputs.build_run_id || '51138350182' }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Unpack artifact
+        run: |
+          set -euo pipefail
+          cd dist
+          for f in *.zip; do unzip -o "$f"; done
+          rm -f *.zip
+          IPA="$(ls AIRA-*-unsigned.ipa | head -n 1)"
+          mv "$IPA" "$GITHUB_WORKSPACE/$IPA"
+          ls -lh "$GITHUB_WORKSPACE/$IPA"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="ios-v1.0.0"
+          IPA="$(ls "$GITHUB_WORKSPACE"/AIRA-*-unsigned.ipa | head -n 1)"
+          NOTES="Unsigned iPhone build of AIRA (AIRAMP) 1.0.0. Bundle ID: com.aral.airamp. Download the .ipa and install it on your iPhone with Sideloadly or AltStore using your Apple ID, or sign it with your own Apple Developer certificate."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$IPA" --clobber
+          else
+            gh release create "$TAG" "$IPA" --title "AIRA 1.0.0 for iPhone (unsigned IPA)" --notes "$NOTES"
+          fi
