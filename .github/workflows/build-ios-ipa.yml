@@ -14,7 +14,11 @@ on:
       - 'main'
       - 'freebuff/**'
     paths:
-      - 'AIRAMP_iOS/**'
+      - 'AIRAMP_iOS/lib/**'
+      - 'AIRAMP_iOS/ios/**'
+      - 'AIRAMP_iOS/assets/**'
+      - 'AIRAMP_iOS/pubspec.yaml'
+      - 'AIRAMP_iOS/pubspec.lock'
     tags:
       - 'ios-v*'
 

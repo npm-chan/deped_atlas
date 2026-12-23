@@ -11,28 +11,42 @@ Ang `.ipa` ay ang file na naka-install sa iPhone. Para makabuo ng `.ipa`, kailan
 1. **macOS + Xcode** (para i-compile ang iOS app), at
 2. **Apple account** (libreng Apple ID para sa sariling iPhone, o Apple Developer Program para sa TestFlight / App Store).
 
-Ang machine na ginamit sa paggawa nito ay Linux, kaya **hindi ito makakagawa ng `.ipa` nang mag-isa**. Nasa ibaba ang tatlong paraan para makuha ang `.ipa` at mailagay sa iPhone.
+Ang machine na ginamit sa paggawa nito ay Linux, kaya **hindi ito mismo ang nag-compile ng `.ipa`**. Ang build ay ginawa sa macOS runner ng GitHub Actions (`Build iOS IPA (unsigned)`), at ang resulta ay nakalagay sa GitHub Releases.
 
 ---
 
-## Paraan A — Libre, walang Mac (GitHub Actions)
+## Naka-build na ang IPA
 
-Gumagamit ito ng libreng macOS build machine ng GitHub.
+Ang `AIRA-1.0.0-unsigned.ipa` (28.9 MB) ay nakalista na sa GitHub Release:
 
-1. I-push ang folder na ito sa GitHub (o kung nasa repository na, i-push ang `AIRAMP_iOS` at ang workflow sa `.github/workflows/build-ios-ipa.yml`).
-2. Sa GitHub, buksan ang **Actions** → **Build iOS IPA (unsigned)** → **Run workflow**.
-3. Maghintay ng mga 5–15 minuto. I-download ang artifact **AIRA-unsigned-ipa** → `AIRA-1.0.0-unsigned.ipa`.
-4. Sa Windows o Mac, i-install ang `.ipa` sa iPhone gamit ang **Sideloadly** (https://sideloadly.io) o **AltStore**:
-   - Ikabit ang iPhone sa computer.
-   - I-drop ang `.ipa` sa Sideloadly.
-   - Ilagay ang Apple ID at password (ang Apple ID lang ang dinaan sa Sideloadly, hindi ang naka-save sa app).
-   - Pindutin ang **Start**.
+**https://github.com/npm-chan/deped_atlas/releases/download/ios-v1.0.0/AIRA-1.0.0-unsigned.ipa**
+
+- Bundle ID: `com.aral.airamp`
+- App name sa iPhone: `AIRA`
+- Version: 1.0.0 (build 2), minimum iOS 15.0
+- Unsigned ito (walang Apple signature). **I-sign at i-install muna gamit ang Sideloadly o AltStore** (tingnan ang Paraan A sa ibaba) bago lumabas sa iPhone.
+
+---
+
+## Paraan A — Pag-install sa iPhone gamit ang Sideloadly / AltStore (Windows o Mac)
+
+1. I-download ang `AIRA-1.0.0-unsigned.ipa` mula sa link sa itaas.
+2. I-install ang **Sideloadly** (https://sideloadly.io) o **AltStore** (https://altstore.io) sa computer.
+3. Ikabit ang iPhone sa computer.
+4. I-drop ang `.ipa` sa Sideloadly, ilagay ang iyong Apple ID at password, tapos pindutin ang **Start**.
 5. Sa iPhone: **Settings → General → VPN & Device Management** → i-trust ang developer.
    Sa iOS 16 pataas, buksan muna ang **Settings → Privacy & Security → Developer Mode** kung hihilingin ito, tapos i-restart ang iPhone.
 
 Paalala para sa libreng Apple ID:
 - 7 araw lang ang bisa ng app, tapos i-install ulit gamit ang Sideloadly.
 - May limit ang Apple sa bilang ng apps na naka-sign gamit ang libreng Apple ID.
+
+### Kung gusto mong mag-build muli (GitHub Actions)
+
+1. I-push ang pagbabago sa `AIRAMP_iOS` (o pindutin ang **Run workflow** sa Actions tab).
+2. Buksan ang **Actions** → **Build iOS IPA (unsigned)** → hintayin ang job na `macos-26-intel` o `macos-15-intel`.
+3. I-download ang artifact **AIRA-unsigned-ipa-<runner>**.
+4. Publish workflow: **Publish iOS IPA release** (kapag nabago ang `.github/workflows/publish-ios-ipa.yml`) o `workflow_dispatch` na may `build_run_id` ng build run.
 
 ---
 
