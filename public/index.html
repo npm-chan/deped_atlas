@@ -251,9 +251,13 @@
     .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
     .modal-head h2 { font-size: 16px; font-weight: 700; }
     .modal-close { border: none; background: transparent; font-size: 18px; cursor: pointer; color: var(--muted); line-height: 1; }
-    .tour-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
-    .tour-step { display: flex; gap: 9px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); font-size: 11.5px; }
-    .tour-step .n { width: 19px; height: 19px; flex: 0 0 19px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-2); font-weight: 700; display: grid; place-items: center; font-size: 9.5px; }
+    .tour-highlight { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 8px; box-shadow: 0 0 0 6px rgba(15, 124, 134, .18); position: relative; z-index: 82; transition: box-shadow .2s, outline-color .2s; }
+    .tour-overlay { position: fixed; inset: 0; z-index: 78; background: rgba(8, 24, 39, .22); pointer-events: none; }
+    .tour-popover { position: fixed; z-index: 90; width: 340px; max-width: calc(100vw - 24px); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 24px 60px rgba(4, 18, 30, .35); padding: 14px; pointer-events: auto; }
+    .tour-popover h3 { font-size: 14px; font-weight: 700; margin-bottom: 6px; }
+    .tour-popover .tour-text { font-size: 12px; line-height: 1.55; color: var(--ink); margin-bottom: 12px; }
+    .tour-popover .tour-progress { font-size: 10.5px; color: var(--muted); font-weight: 600; }
+    .tour-popover .tour-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 4px; }
     .assistant-fab {
       position: fixed; right: 20px; bottom: 20px; z-index: 40;
       background: var(--navy); color: #fff; border: none; border-radius: 999px;
@@ -2824,20 +2828,91 @@
     }
 
     const TOUR_STEPS = [
-      "Dashboard shows faculty, sections, learning areas and weekly teaching hours at a glance.",
-      "Quick Actions open any workspace task — scheduling, faculty, sections, validation or reports.",
-      "School Year & Terms sets the active term used for generation and validation.",
-      "Teachers & Loads tracks each faculty member's learning area and weekly load.",
-      "Classroom Schedule generates and prints the selected section's class program.",
-      "Schedule Conflicts runs all seven ATLAS policies against the active term."
+      { title: "Dashboard", view: "dashboard", target: '[data-view="dashboard"]', text: "See faculty, sections, learning areas and weekly teaching hours at a glance. Use Quick Actions to open any workspace task." },
+      { title: "Quick Actions", view: "dashboard", target: '.quick-grid', text: "Quick Actions open scheduling, faculty, sections, validation and reports in one click." },
+      { title: "School Year & Terms", view: "years", target: '[data-view="years"]', text: "Set the active school year and term. Generation and validation always use the active term." },
+      { title: "Teachers & Loads", view: "teachers", target: '[data-view="teachers"]', text: "Track each faculty member's learning area and weekly load. Add, edit and assign teachers here." },
+      { title: "Specializations & Learning Areas", view: "areas", target: '[data-view="areas"]', text: "Review offered learning areas aligned with the DepEd MATATAG curriculum." },
+      { title: "Subjects", view: "subjects", target: '[data-view="subjects"]', text: "Manage the subject catalog and weekly meeting configuration. Copy or remove duplicates when needed." },
+      { title: "Sections", view: "sections", target: '[data-view="sections"]', text: "Manage class sections, advisers, rooms and shifts. Add a section or set shifting per grade." },
+      { title: "Classroom Schedule", view: "classroom", target: '[data-view="classroom"]', text: "Generate and print the selected section's class program for Monday to Thursday and Friday." },
+      { title: "Schedule Conflicts", view: "conflicts", target: '[data-view="conflicts"]', text: "Run all ATLAS policies against the active term. Each conflict shows a suggested fix." },
+      { title: "Reports", view: "reports", target: '[data-view="reports"]', text: "Export faculty, sections, subjects and timetable data for records and printing." },
+      { title: "Admin Settings", view: "admin", target: '[data-view="admin"]', text: "Set school identity, shifting and per-grade bell schedules, including breaks and open time." },
+      { title: "Database", view: "database", target: '[data-view="database"]', text: "Import, back up and inspect the workspace database." }
     ];
 
+    function clearTourUi() {
+      document.querySelectorAll(".tour-highlight").forEach(element => element.classList.remove("tour-highlight"));
+      document.querySelectorAll(".tour-overlay, .tour-popover").forEach(element => element.remove());
+    }
+
+    function positionTourPopover(popover, target) {
+      const rect = target ? target.getBoundingClientRect() : { left: window.innerWidth / 2, top: window.innerHeight / 2, right: window.innerWidth / 2, bottom: window.innerHeight / 2, width: 0, height: 0 };
+      let left = rect.right + 14;
+      let top = rect.top;
+      if (left + 360 > window.innerWidth - 14) left = rect.left - 360 - 14;
+      if (left < 14) left = 14;
+      if (top + popover.offsetHeight > window.innerHeight - 14) top = window.innerHeight - popover.offsetHeight - 14;
+      if (top < 14) top = 14;
+      popover.style.left = left + "px";
+      popover.style.top = top + "px";
+    }
+
+    function renderTourPopover(step, target) {
+      const overlay = document.createElement("div");
+      overlay.className = "tour-overlay";
+      document.body.appendChild(overlay);
+
+      const popover = document.createElement("div");
+      popover.className = "tour-popover";
+      const isLast = state.tourStep === TOUR_STEPS.length - 1;
+      const isFirst = state.tourStep === 0;
+      popover.innerHTML =
+        '<h3>' + esc(step.title) + '</h3>' +
+        '<div class="tour-text">' + esc(step.text) + '</div>' +
+        '<div class="tour-actions">' +
+          '<span class="tour-progress">Step ' + (state.tourStep + 1) + ' of ' + TOUR_STEPS.length + '</span>' +
+          '<div style="display:flex;gap:6px">' +
+            '<button class="btn btn-ghost btn-small" id="tourPrev"' + (isFirst ? ' disabled' : '') + '>Previous</button>' +
+            '<button class="btn btn-ghost btn-small" id="tourSkip">Skip</button>' +
+            '<button class="btn btn-primary btn-small" id="tourNext">' + (isLast ? 'Finish' : 'Next') + '</button>' +
+          '</div>' +
+        '</div>';
+      document.body.appendChild(popover);
+      positionTourPopover(popover, target);
+
+      const prevButton = popover.querySelector("#tourPrev");
+      const nextButton = popover.querySelector("#tourNext");
+      const skipButton = popover.querySelector("#tourSkip");
+      if (prevButton) prevButton.addEventListener("click", () => { if (state.tourStep > 0) { state.tourStep -= 1; showTourStep(); } });
+      if (nextButton) nextButton.addEventListener("click", () => { if (state.tourStep < TOUR_STEPS.length - 1) { state.tourStep += 1; showTourStep(); } else { endTour(); } });
+      if (skipButton) skipButton.addEventListener("click", endTour);
+    }
+
+    function showTourStep() {
+      clearTourUi();
+      const step = TOUR_STEPS[state.tourStep];
+      if (!step) { endTour(); return; }
+      state.view = step.view;
+      state.openForm = null;
+      render();
+      const target = document.querySelector(step.target) || document.querySelector("#view");
+      if (target) {
+        target.classList.add("tour-highlight");
+        try { target.scrollIntoView({ block: "center", inline: "center" }); } catch (error) { /* ignore */ }
+      }
+      renderTourPopover(step, target);
+    }
+
+    function endTour() {
+      clearTourUi();
+      try { localStorage.setItem("atlas-tour-seen", "1"); } catch (error) { /* storage unavailable */ }
+    }
+
     function openTour() {
-      openModal("Guided Tour", '<div class="tour-list">' + TOUR_STEPS.map((step, index) =>
-        '<div class="tour-step"><span class="n">' + (index + 1) + "</span><span>" + esc(step) + "</span></div>").join("") +
-        '</div><div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn btn-ghost" id="tourClose">Close</button><button class="btn btn-primary" id="tourStart">Open Dashboard</button></div>');
-      document.getElementById("tourClose").addEventListener("click", closeModal);
-      document.getElementById("tourStart").addEventListener("click", () => { closeModal(); state.view = "dashboard"; render(); });
+      state.tourStep = 0;
+      showTourStep();
     }
 
     function assistantAnswer(question) {
@@ -2881,6 +2956,7 @@
     document.getElementById("tourBtn").addEventListener("click", openTour);
     document.getElementById("assistantBtn").addEventListener("click", openAssistant);
     document.getElementById("modal").addEventListener("keydown", event => { if (event.key === "Escape") closeModal(); });
+    document.addEventListener("keydown", event => { if (event.key === "Escape" && document.querySelector(".tour-popover")) endTour(); });
 
     setMode("checking");
     try {
