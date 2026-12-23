@@ -50,10 +50,18 @@ jobs:
         run: |
           set -euo pipefail
           TAG="ios-v1.0.0"
+          REPO="$GITHUB_REPOSITORY"
           IPA="$(ls "$GITHUB_WORKSPACE"/AIRA-*-unsigned.ipa | head -n 1)"
           NOTES="Unsigned iPhone build of AIRA (AIRAMP) 1.0.0. Bundle ID: com.aral.airamp. Download the .ipa and install it on your iPhone with Sideloadly or AltStore using your Apple ID, or sign it with your own Apple Developer certificate."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$IPA" --clobber
+          run_gh() {
+            local out
+            if ! out="$(gh "$@" 2>&1)"; then
+              echo "::error::gh $1 failed: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-800)"
+              exit 1
+            fi
+          }
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            run_gh release upload "$TAG" "$IPA" --repo "$REPO" --clobber
           else
-            gh release create "$TAG" "$IPA" --title "AIRA 1.0.0 for iPhone (unsigned IPA)" --notes "$NOTES"
+            run_gh release create "$TAG" "$IPA" --repo "$REPO" --title "AIRA 1.0.0 for iPhone (unsigned IPA)" --notes "$NOTES"
           fi
